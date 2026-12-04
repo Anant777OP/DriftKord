@@ -68,6 +68,7 @@ const P: Record<string, string> = {
   up: "M6 15l6-6 6 6",
   down: "M6 9l6 6 6-6",
   right: "M9 6l6 6-6 6",
+  left: "M15 6l-6 6 6 6",
   mic: "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3M9 21h6",
   import: "M12 3v12M7 10l5 5 5-5M4 17v3h16v-3",
   cast: "M3 18a3 3 0 0 1 3 3M3 14a7 7 0 0 1 7 7M3 10a11 11 0 0 1 11 11M3 7V5h18v14h-5",

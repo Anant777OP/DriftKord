@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api, fmtRate } from "../api";
 import { Icon, IconButton, Panel, Segmented } from "../controls";
-import { getSyncedLyricsNow, setLyricOffset } from "../player";
+import { getSyncedLyricsNow, next, prev, setLyricOffset, togglePlay } from "../player";
 import { useOwnLyrics } from "../lyrics";
 import { LyricsEmpty, LyricsStatusChip } from "./LyricsTools";
 import { live } from "../store";
@@ -301,22 +301,7 @@ export function CinemaMode() {
   if (videoMode) {
     // Music video: the video is a separate layer that nothing can be drawn over, so the title bar sits
     // above it and the lyrics below it.
-    return (
-      <div className="cinema cinema-video">
-        <div className="cinema-top">
-          <div className="ellipsis">
-            <div className="cinema-title ellipsis">{ytActive ? yt?.title : item?.title}</div>
-            <div className="cinema-artist ellipsis">{ytActive ? yt?.artist : item?.artist}</div>
-          </div>
-          <div className="row">
-            <VizPicker />
-            <IconButton icon="close" title="Exit cinema (Esc)" onClick={() => setState({ cinema: false })} />
-          </div>
-        </div>
-        <VideoSurface kind="cinema" className="cinema-video-stage" />
-        <CinemaLyrics />
-      </div>
-    );
+    return <CinemaVideo title={(ytActive ? yt?.title : item?.title) ?? ""} artist={(ytActive ? yt?.artist : item?.artist) ?? ""} playing={ytActive ? !(yt?.paused ?? true) : st?.state === "playing"} />;
   }
   return (
     <div className="cinema" onDoubleClick={() => setState({ cinema: false })}>
@@ -342,6 +327,40 @@ export function CinemaMode() {
 }
 
 /** The current lyric line, large, with the lines either side (Cinema Mode with a music video). */
+/** Cinema Mode with a music video: the video fills the screen; captions sit in a strip under it and
+ *  hovering that strip brings up the title and controls (nothing can be drawn over the video itself). */
+const CAP_KEY = "dkCaptionScale";
+function CinemaVideo({ title, artist, playing }: { title: string; artist: string; playing: boolean }) {
+  const [bar, setBar] = useState(false);
+  const [scale, setScaleRaw] = useState(() => { try { return parseFloat(localStorage.getItem(CAP_KEY) ?? "") || 1; } catch { return 1; } });
+  const setScale = (v: number) => { const s = Math.round(Math.min(2.2, Math.max(0.6, v)) * 10) / 10; setScaleRaw(s); try { localStorage.setItem(CAP_KEY, String(s)); } catch { /* ignore */ } };
+  return (
+    <div className={`cinema cinema-video cv-full ${bar ? "bar" : ""}`} style={{ ["--cap" as string]: scale }}>
+      <VideoSurface kind="cinema" className="cinema-video-stage" />
+      <div className="cv-bottom" onMouseEnter={() => setBar(true)} onMouseLeave={() => setBar(false)}>
+        <CinemaLyrics />
+        <div className="cv-bar">
+          <div className="cv-meta ellipsis"><div className="cinema-title ellipsis">{title}</div><div className="cinema-artist ellipsis">{artist}</div></div>
+          <div className="cv-ctl">
+            <IconButton icon="prev" title="Previous" onClick={prev} />
+            <IconButton icon={playing ? "pause" : "play"} title="Play / pause" onClick={togglePlay} big />
+            <IconButton icon="next" title="Next" onClick={next} />
+          </div>
+          <div className="cv-right">
+            <span className="cv-cap" title="Caption size">
+              <button onClick={() => setScale(scale - 0.1)} aria-label="Smaller captions">A−</button>
+              <span>{Math.round(scale * 100)}%</span>
+              <button onClick={() => setScale(scale + 0.1)} aria-label="Bigger captions">A+</button>
+            </span>
+            <button className="btn small" onClick={() => setState({ videoMode: false })}>Visualizer</button>
+            <IconButton icon="close" title="Exit (Esc)" onClick={() => setState({ cinema: false })} />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function CinemaLyrics() {
   const lyrics = useStore((s) => s.lyrics);
   const offset = useStore((s) => s.lyricOffset);

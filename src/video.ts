@@ -300,7 +300,13 @@ function place() {
   }
   const r = visibleRect(el);
   const key = [r.left, r.top, r.width, r.height].map(Math.round).join(",");
-  if (key === lastPlace || r.width < 40 || r.height < 30) return;
+  if (key === lastPlace) return;
+  if (r.width < 40 || r.height < 30) {
+    // scrolled out of view: hide it instead of leaving it stuck where it was
+    if (lastPlace !== "offscreen") api.videoHide().catch(() => {});
+    lastPlace = "offscreen";
+    return;
+  }
   lastPlace = key;
   api.videoShowAt(r.left, r.top, r.width, r.height).catch(() => {});
 }
@@ -387,5 +393,7 @@ export function initVideo() {
   };
   subscribe(() => { check(); placeSoon(); });
   window.addEventListener("resize", placeSoon);
+  // follow the page while it scrolls (capture: catches scrolling inside .main too)
+  window.addEventListener("scroll", placeSoon, { capture: true, passive: true });
   window.setInterval(() => { check(); place(); syncTick(); }, 250);
 }

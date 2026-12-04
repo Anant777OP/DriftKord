@@ -103,7 +103,7 @@ function TabNav({ items, view, go, autohide }: { items: NavItem[]; view: ViewId;
   const by = (d: number) => { const el = ref.current; if (el) { el.scrollBy({ left: d * el.clientWidth * 0.7, behavior: "smooth" }); window.setTimeout(update, 400); } };
   return (
     <nav className={`nav nav-tabs-wrap ${autohide ? "autohide" : ""} ${edges.left ? "more-left" : ""} ${edges.right ? "more-right" : ""}`} aria-label="Sections">
-      {edges.left && <button className="tabs-arrow left" onClick={() => by(-1)} aria-label="Scroll pages left">‹</button>}
+      {edges.left && <button className="tabs-arrow left" onClick={() => by(-1)} aria-label="Scroll pages left"><Icon name="left" size={16} /></button>}
       <div className="nav-tabs" ref={ref} onScroll={update}>
         {items.map((n) => (
           <button key={n.id} className={view === n.id ? "on" : ""} onClick={() => go(n.id)} title={n.label}>
@@ -111,7 +111,7 @@ function TabNav({ items, view, go, autohide }: { items: NavItem[]; view: ViewId;
           </button>
         ))}
       </div>
-      {edges.right && <button className="tabs-arrow right" onClick={() => by(1)} aria-label="Scroll pages right">›</button>}
+      {edges.right && <button className="tabs-arrow right" onClick={() => by(1)} aria-label="Scroll pages right"><Icon name="right" size={16} /></button>}
     </nav>
   );
 }
@@ -536,9 +536,9 @@ function FullPlayerLyrics() {
         <LyricsStatusChip long />
         {synced ? (
           <span className="fp-offset" title="Lyrics early/late? Nudge them (saved for this song)">
-            <button onClick={() => setLyricOffset(offset - 0.5)} aria-label="Lyrics later">−</button>
+            <button onClick={() => setLyricOffset(offset - 0.5)} aria-label="Lyrics later"><Icon name="min" size={12} /></button>
             <span>{offset > 0 ? "+" : ""}{offset.toFixed(1)} s</span>
-            <button onClick={() => setLyricOffset(offset + 0.5)} aria-label="Lyrics earlier">+</button>
+            <button onClick={() => setLyricOffset(offset + 0.5)} aria-label="Lyrics earlier"><Icon name="plus" size={12} /></button>
           </span>
         ) : (
           <button className="btn small" onClick={() => getSyncedLyricsNow()}>Get synced version</button>
