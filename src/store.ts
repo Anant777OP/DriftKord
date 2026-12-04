@@ -12,7 +12,7 @@ import type { VideoInfo } from "./video";
 
 export type ViewId =
   | "nowplaying" | "library" | "queue" | "playlists" | "youtube" | "eq" | "timemachine" | "moodmap"
-  | "autodj" | "stems" | "soundstage" | "soundscapes" | "xray" | "metadata" | "settings" | "themes" | "autoplay";
+  | "autodj" | "stems" | "soundstage" | "soundscapes" | "xray" | "metadata" | "settings" | "themes" | "autoplay" | "tools";
 
 export type VizId = "silk" | "balloon" | "gate" | "glow" | "albumart" | "animal" | "graffiti" | "ink" | "orbit" | "horizon";
 
@@ -104,6 +104,8 @@ export interface State {
   soundscape: SoundscapeState;
   /** full-screen player (opened by clicking the album art) */
   fullPlayer: boolean;
+  /** Theater Mode: the full-screen player with the window itself full screen */
+  theater: boolean;
   /** show the song's music video instead of the visualizer / album art */
   videoMode: boolean;
   /** network player being cast to (DLNA) */
@@ -161,6 +163,7 @@ const initial: State = {
   ytRouteEngine: true,
   scrobbleLog: [],
   fullPlayer: false,
+  theater: false,
   videoMode: false,
   cast: null,
   castState: "",

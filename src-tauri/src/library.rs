@@ -333,6 +333,16 @@ impl Library {
         let mut virtual_tracks: Vec<(String, metadata::Basic, i64, i64)> = Vec::new();
         let mut covered = std::collections::HashSet::new();
         for img in &images {
+            // a sheet with one FILE per track just lists separate files (e.g. one DriftKord
+            // generated): the files themselves are scanned normally
+            if img.extension().map(|e| e.eq_ignore_ascii_case("cue")).unwrap_or(false) {
+                if let Ok(s) = crate::formats::parse_cue(img) {
+                    let files: std::collections::HashSet<&String> = s.tracks.iter().map(|t| &t.file).collect();
+                    if files.len() > 1 && files.len() == s.tracks.len() {
+                        continue;
+                    }
+                }
+            }
             if let Ok(v) = expand_image(img) {
                 for (p, b, m, s) in v {
                     if let Some((base, _)) = p.split_once('?') {

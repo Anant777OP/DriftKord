@@ -1,6 +1,7 @@
 // Streaming panel (YouTube Music, Spotify, Apple Music, TIDAL, Amazon Music), Metadata editor, Settings (output / ASIO / shell / focus), Theme gallery, Focus HUD.
 import { open } from "@tauri-apps/plugin-dialog";
 import { CastPanel, EnginePanel, PlaybackPanel } from "./Engine";
+import { LayoutPanel } from "./LayoutPanel";
 import { emit, listen } from "@tauri-apps/api/event";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, DeviceInfo, FocusConfig, fmtTime, OutputConfig, QueueItem, ShellStatus, TagData, TagPatch, Track } from "../api";
@@ -446,6 +447,7 @@ export function Settings() {
         <PlaybackPanel />
         <EnginePanel />
         <CastPanel />
+        <LayoutPanel onTheater={() => window.dispatchEvent(new CustomEvent("dk-theater"))} />
         <Panel title="Windows integration">
           {shell && (
             <>

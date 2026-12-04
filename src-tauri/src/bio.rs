@@ -39,13 +39,13 @@ fn agent() -> ureq::Agent {
         .build()
 }
 
-fn get_json(url: &str) -> Option<Value> {
+pub fn get_json(url: &str) -> Option<Value> {
     agent().get(url).set("Accept", "application/json").call().ok()?.into_json().ok()
 }
 
 /// MusicBrainz allows about one request per second per client: space every request out, and
 /// retry once if it says it's busy.
-fn mb_json(url: &str) -> Option<Value> {
+pub fn mb_json(url: &str) -> Option<Value> {
     static LAST: parking_lot::Mutex<Option<std::time::Instant>> = parking_lot::Mutex::new(None);
     for attempt in 0..2 {
         {
@@ -65,7 +65,7 @@ fn mb_json(url: &str) -> Option<Value> {
     None
 }
 
-fn enc(s: &str) -> String {
+pub fn enc(s: &str) -> String {
     let mut o = String::new();
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {

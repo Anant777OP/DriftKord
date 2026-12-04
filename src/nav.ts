@@ -19,6 +19,7 @@ export const NAV: NavItem[] = [
   { id: "autodj", icon: "autodj", label: "Auto-DJ", group: "Explore" },
   { id: "xray", icon: "xray", label: "Acoustic X-Ray", group: "Explore" },
   { id: "metadata", icon: "metadata", label: "Metadata", group: "Tools" },
+  { id: "tools", icon: "tools", label: "Library Tools", group: "Tools" },
   { id: "themes", icon: "themes", label: "Themes", group: "Tools" },
   { id: "settings", icon: "settings", label: "Settings", group: "Tools" },
 ];

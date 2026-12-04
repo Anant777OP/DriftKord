@@ -36,6 +36,15 @@ export interface ArtistBio {
   image?: string | null; summary: string; sections: { title: string; text: string }[];
   wikipediaUrl?: string | null; musicbrainzUrl?: string | null; fetchedAt: number;
 }
+export interface TagMatch {
+  recordingId: string; releaseId: string; title: string; artist: string; album: string; albumArtist: string;
+  year?: number | null; trackNo?: number | null; trackTotal?: number | null; discNo?: number | null; genre: string;
+  duration: number; score: number; releaseType: string;
+}
+export interface MoveResult { from: string; to: string; ok: boolean; error: string }
+export interface ConvertOpts { format: "flac" | "alac" | "mp3" | "aac" | "opus" | "wav"; quality: string; bitDepth: number; sampleRate: number; overwrite: boolean }
+export interface ConvertJob { src: string; dest: string; tags?: TagPatch | null }
+export interface ConvertProgress { done: number; total: number; ok: number; skipped: number; failed: number; current: string; errors: string[]; outputs: string[]; finished: boolean }
 export interface Renderer { id: string; name: string; model: string; avUrl: string; rcUrl: string }
 export interface CastStatus { state: string; position: number; duration: number }
 export interface Speaker { azimuth: number; distance: number; source: "L" | "R" | "C" }
@@ -186,6 +195,18 @@ export const api = {
   ytStreamStats: () => invoke<[number, number]>("yt_stream_stats"),
   videoSearch: (query: string, tag?: string, cont?: string) => invoke<void>("video_search", { query, tag: tag ?? null, cont: cont ?? null }),
   artistBio: (artist: string, refresh?: boolean) => invoke<ArtistBio>("artist_bio", { artist, refresh: refresh ?? null }),
+  fsExists: (paths: string[]) => invoke<boolean[]>("fs_exists", { paths }),
+  libraryRemoveTracks: (paths: string[]) => invoke<number>("library_remove_tracks", { paths }),
+  libraryRepath: (pairs: [string, string][]) => invoke<void>("library_repath", { pairs }),
+  relocateFind: (missing: string[], roots: string[]) => invoke<(string | null)[]>("relocate_find", { missing, roots }),
+  organizeFiles: (moves: { from: string; to: string }[]) => invoke<MoveResult[]>("organize_files", { moves }),
+  recycleFiles: (paths: string[]) => invoke<number>("recycle_files", { paths }),
+  convertFiles: (jobs: ConvertJob[], opts: ConvertOpts) => invoke<void>("convert_files", { jobs, opts }),
+  convertStop: () => invoke<void>("convert_stop"),
+  tagLookup: (artist: string, title: string, album: string) => invoke<TagMatch[]>("tag_lookup", { artist, title, album }),
+  coverLookup: (releaseId: string, artist: string, album: string) => invoke<string | null>("cover_lookup", { releaseId, artist, album }),
+  setCoverData: (paths: string[], data: string) => invoke<void>("set_cover_data", { paths, data }),
+  saveDataFile: (path: string, data: string) => invoke<void>("save_data_file", { path, data }),
   videoWarm: () => invoke<void>("video_warm"),
   videoOpen: (id: string, start: number) => invoke<void>("video_open", { id, start }),
   videoShowAt: (x: number, y: number, w: number, h: number) => invoke<void>("video_show_at", { x, y, w, h }),

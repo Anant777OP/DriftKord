@@ -413,6 +413,26 @@ pub fn get_cover(path: &str) -> Option<String> {
     Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(data)))
 }
 
+/// Embed a cover from a data: URL (or plain base64).
+pub fn set_cover_data(paths: &[String], data: &str) -> Result<(), String> {
+    let (head, b64) = data.split_once(',').unwrap_or(("", data));
+    let bytes = base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| e.to_string())?;
+    let mime = if head.contains("png") { MimeType::Png } else { MimeType::Jpeg };
+    for p in paths {
+        if p.contains('?') {
+            continue;
+        }
+        let d = bytes.clone();
+        let m = mime.clone();
+        with_tag(p, move |t| {
+            t.remove_picture_type(PictureType::CoverFront);
+            t.push_picture(Picture::new_unchecked(PictureType::CoverFront, Some(m), None, d));
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
 pub fn set_cover(paths: &[String], image_path: &str) -> Result<(), String> {
     let data = std::fs::read(image_path).map_err(|e| e.to_string())?;
     let mime = if image_path.to_ascii_lowercase().ends_with(".png") { MimeType::Png } else { MimeType::Jpeg };

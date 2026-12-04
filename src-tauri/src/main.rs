@@ -6,6 +6,7 @@ mod asio;
 mod audio;
 mod decoder;
 mod bio;
+mod tools;
 mod dlna;
 mod dsp;
 mod stretch;
@@ -175,16 +176,37 @@ fn set_frame_rate(s: State<AppState>, fps: u32) {
 // Library
 // ============================================================================================
 
+/// Folders asked for while a scan was already running; scanned right after it.
+static PENDING_SCAN: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(Vec::new());
+
 fn spawn_scan(app: AppHandle, lib: Arc<Library>, roots: Vec<String>) {
-    if SCANNING.swap(true, Ordering::SeqCst) {
-        return;
+    {
+        // check-and-queue under the lock so a finishing scan can't miss these roots
+        let mut pending = PENDING_SCAN.lock();
+        if SCANNING.swap(true, Ordering::SeqCst) {
+            for r in roots {
+                if !pending.contains(&r) {
+                    pending.push(r);
+                }
+            }
+            return;
+        }
     }
     std::thread::spawn(move || {
         let a = app.clone();
-        let _ = lib.scan(&roots, |p| {
-            let _ = a.emit("scan-progress", p);
-        });
-        SCANNING.store(false, Ordering::SeqCst);
+        let mut roots = roots;
+        loop {
+            let _ = lib.scan(&roots, |p| {
+                let _ = a.emit("scan-progress", p);
+            });
+            let mut pending = PENDING_SCAN.lock();
+            if pending.is_empty() {
+                SCANNING.store(false, Ordering::SeqCst);
+                break;
+            }
+            roots = std::mem::take(&mut *pending);
+            let _ = a.emit("library-changed", ());
+        }
         let _ = app.emit("library-changed", ());
         spawn_analysis(app, lib);
     });
@@ -328,6 +350,71 @@ async fn artist_bio(s: State<'_, AppState>, artist: String, refresh: Option<bool
         let _ = s.lib.set_setting(&key, &serde_json::to_string(&b).unwrap_or_default());
     }
     Ok(b)
+}
+
+// ---- library tools
+#[tauri::command]
+async fn fs_exists(paths: Vec<String>) -> Vec<bool> {
+    tauri::async_runtime::spawn_blocking(move || tools::exists(&paths)).await.unwrap_or_default()
+}
+#[tauri::command]
+fn library_remove_tracks(app: AppHandle, s: State<AppState>, paths: Vec<String>) -> R<usize> {
+    let n = tools::remove_tracks(&s.lib, &paths)?;
+    let _ = app.emit("library-changed", ());
+    Ok(n)
+}
+#[tauri::command]
+fn library_repath(app: AppHandle, s: State<AppState>, pairs: Vec<(String, String)>) -> R<()> {
+    tools::repath(&s.lib, &pairs)?;
+    let _ = app.emit("library-changed", ());
+    Ok(())
+}
+#[tauri::command]
+async fn relocate_find(missing: Vec<String>, roots: Vec<String>) -> Vec<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || tools::relocate(&missing, &roots)).await.unwrap_or_default()
+}
+#[tauri::command]
+async fn organize_files(app: AppHandle, s: State<'_, AppState>, moves: Vec<tools::Move>) -> R<Vec<tools::MoveResult>> {
+    let lib = s.lib.clone();
+    let r = tauri::async_runtime::spawn_blocking(move || tools::organize(&lib, &moves)).await.map_err(|e| e.to_string())?;
+    let _ = app.emit("library-changed", ());
+    Ok(r)
+}
+#[tauri::command]
+async fn recycle_files(app: AppHandle, s: State<'_, AppState>, paths: Vec<String>) -> R<usize> {
+    let lib = s.lib.clone();
+    let n = tauri::async_runtime::spawn_blocking(move || tools::recycle(&lib, &paths)).await.map_err(|e| e.to_string())??;
+    let _ = app.emit("library-changed", ());
+    Ok(n)
+}
+#[tauri::command]
+fn convert_files(app: AppHandle, jobs: Vec<tools::ConvertJob>, opts: tools::ConvertOpts) {
+    tools::convert(app, jobs, opts);
+}
+#[tauri::command]
+fn convert_stop() {
+    tools::CONVERT_STOP.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+#[tauri::command]
+async fn tag_lookup(artist: String, title: String, album: String) -> Vec<tools::TagMatch> {
+    tauri::async_runtime::spawn_blocking(move || tools::lookup(&artist, &title, &album)).await.unwrap_or_default()
+}
+#[tauri::command]
+async fn cover_lookup(release_id: String, artist: String, album: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || tools::cover(&release_id, &artist, &album)).await.ok().flatten()
+}
+#[tauri::command]
+async fn set_cover_data(app: AppHandle, s: State<'_, AppState>, paths: Vec<String>, data: String) -> R<()> {
+    let p2 = paths.clone();
+    tauri::async_runtime::spawn_blocking(move || metadata::set_cover_data(&p2, &data)).await.map_err(|e| e.to_string())??;
+    let real: Vec<String> = paths.into_iter().filter(|p| !p.contains('?')).collect();
+    s.lib.refresh_paths(&real)?;
+    let _ = app.emit("library-changed", ());
+    Ok(())
+}
+#[tauri::command]
+fn save_data_file(path: String, data: String) -> R<()> {
+    tools::save_data(&path, &data)
 }
 
 #[tauri::command]
@@ -506,8 +593,8 @@ fn mods_open_folder(app: AppHandle) -> R<()> {
 #[tauri::command]
 fn save_text_file(path: String, text: String) -> R<()> {
     let lower = path.to_ascii_lowercase();
-    if !(lower.ends_with(".json") || lower.ends_with(".dktheme") || lower.ends_with(".css")) {
-        return Err("Only .dktheme, .json or .css files can be saved here".into());
+    if !(lower.ends_with(".json") || lower.ends_with(".dktheme") || lower.ends_with(".css") || lower.ends_with(".cue")) {
+        return Err("Only .dktheme, .json, .css or .cue files can be saved here".into());
     }
     std::fs::write(&path, text).map_err(|e| e.to_string())
 }
@@ -980,6 +1067,18 @@ fn main() {
             set_engine_options,
             dlna_discover,
             set_cast_mute,
+            fs_exists,
+            library_remove_tracks,
+            library_repath,
+            relocate_find,
+            organize_files,
+            recycle_files,
+            convert_files,
+            convert_stop,
+            tag_lookup,
+            cover_lookup,
+            set_cover_data,
+            save_data_file,
             video_quality,
             artist_bio,
             dlna_play,

@@ -6,7 +6,13 @@ import { api, fmtRate, fmtTime, Playlist, QueueItem, Track, trackToItem } from "
 import { Icon, IconButton, Panel, Segmented } from "../controls";
 import { enqueue, playIndex, playItems } from "../player";
 import { shuffleAll, startRadio } from "../autoplay";
-import { setState, toast, useStore } from "../store";
+import { getState, setState, toast, useStore } from "../store";
+import {
+  allFields, buildCtx, cmp, colorFor, Ctx, DEFAULT_COLUMNS, fieldById, formatValue, inInbox, isHires, setPrefs, usePrefs,
+} from "../rules";
+import { InboxView } from "./LibraryTools";
+import { describe, evaluateSmart, newSmart, SmartPlaylist } from "../rules";
+import { FieldSelect, GroupEditor } from "./RuleEditor";
 
 const coverCache = new Map<string, string | null>();
 function useCover(path?: string) {
@@ -29,7 +35,7 @@ function useCover(path?: string) {
   return c;
 }
 
-type SortKey = "title" | "artist" | "album" | "duration" | "format" | "bpm" | "camelot" | "dr" | "playCount" | "addedAt";
+type SortKey = string;
 
 function matches(t: Track, q: string) {
   if (!q) return true;
@@ -43,10 +49,16 @@ function formatOf(t: Track) {
 }
 
 export function Library() {
-  const tracks = useStore((s) => s.tracks);
+  const allTracks = useStore((s) => s.tracks);
+  const inbox = usePrefs((p) => p.inboxFolders);
+  const vts = usePrefs((p) => p.virtualTags);
+  const tracks = useMemo(() => (inbox.length ? allTracks.filter((t) => !inInbox(t, inbox)) : allTracks), [allTracks, inbox]);
+  const inboxCount = allTracks.length - tracks.length;
   const scan = useStore((s) => s.scan);
   const analysis = useStore((s) => s.analysis);
-  const [tab, setTab] = useState<"tracks" | "albums" | "artists" | "folders">("tracks");
+  const [tab, setTab] = useState<"tracks" | "albums" | "artists" | "folders" | "inbox">("tracks");
+  const [colsOpen, setColsOpen] = useState(false);
+  const ctx = useMemo(() => buildCtx(allTracks), [allTracks, vts]);
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "artist", dir: 1 });
   const [sel, setSel] = useState<Set<number>>(new Set());
@@ -56,15 +68,8 @@ export function Library() {
     let l = tracks.filter((t) => matches(t, q));
     if (filter?.album) l = l.filter((t) => t.album === filter.album);
     if (filter?.artist) l = l.filter((t) => t.artist === filter.artist || t.albumArtist === filter.artist);
-    const k = sort.key;
-    const val = (t: Track): string | number =>
-      k === "format" ? t.sampleRate * 100 + t.bitDepth : k === "artist" ? `${t.albumArtist || t.artist} ${t.album} ${String(t.discNo ?? 0).padStart(2, "0")}${String(t.trackNo ?? 0).padStart(3, "0")}`.toLowerCase()
-        : ((t as any)[k] ?? (typeof (t as any)[k] === "string" ? "" : -1));
-    return [...l].sort((a, b) => {
-      const va = val(a), vb = val(b);
-      return (va < vb ? -1 : va > vb ? 1 : 0) * sort.dir;
-    });
-  }, [tracks, q, sort, filter]);
+    return sortTracks(l, sort, ctx);
+  }, [tracks, q, sort, filter, ctx]);
 
   const selected = list.filter((t) => sel.has(t.id));
   const playSel = (start?: Track) => {
@@ -87,6 +92,7 @@ export function Library() {
         <Segmented value={tab} onChange={(v) => { setTab(v); setFilter(null); }} options={[
           { value: "tracks", label: `Tracks (${tracks.length})` }, { value: "albums", label: "Albums" },
           { value: "artists", label: "Artists" }, { value: "folders", label: "Folders" },
+          { value: "inbox", label: inboxCount ? `Inbox (${inboxCount})` : "Inbox" },
         ]} />
         <div className="search">
           <Icon name="search" size={16} />
@@ -95,6 +101,11 @@ export function Library() {
         <button className="btn primary" onClick={shuffleAll} disabled={!tracks.length}><Icon name="shuffle" size={16} /> Shuffle all</button>
         <button className="btn" onClick={addFolder}><Icon name="folder" size={16} /> Add folder</button>
         <button className="btn" onClick={() => api.libraryRescan().then(() => toast("Rescanning…"))}><Icon name="refresh" size={16} /> Rescan</button>
+        <div className="pop-anchor">
+          <button className={`btn ${colsOpen ? "on" : ""}`} onClick={() => setColsOpen(!colsOpen)} title="Choose columns"><Icon name="columns" size={16} /> Columns</button>
+          {colsOpen && <ColumnChooser onClose={() => setColsOpen(false)} />}
+        </div>
+        <button className="btn" onClick={() => setState({ selection: selected.map((t) => t.id), view: "tools" })} title="Auto-tag, organize, duplicates, convert, CUE"><Icon name="tools" size={16} /> Tools</button>
       </div>
       {(scan || analysis) && (
         <div className="progress-line">
@@ -109,10 +120,12 @@ export function Library() {
           <button onClick={() => setFilter(null)} aria-label="Clear filter">×</button>
         </div>
       )}
-      {tab === "tracks" || filter ? (
+      {tab === "inbox" ? (
+        <InboxView />
+      ) : tab === "tracks" || filter ? (
         <>
           {selected.length > 0 && <SelectionBar tracks={selected} clear={() => setSel(new Set())} />}
-          <TrackTable list={list} sel={sel} setSel={setSel} sort={sort} setSort={setSort} onPlay={playSel} />
+          <TrackTable list={list} sel={sel} setSel={setSel} sort={sort} setSort={setSort} onPlay={playSel} ctx={ctx} />
         </>
       ) : tab === "albums" ? (
         <AlbumGrid tracks={tracks.filter((t) => matches(t, q))} onOpen={(album) => setFilter({ album })} />
@@ -121,7 +134,7 @@ export function Library() {
       ) : (
         <Folders />
       )}
-      {tracks.length === 0 && tab !== "folders" && (
+      {tracks.length === 0 && tab !== "folders" && tab !== "inbox" && (
         <div className="empty-state">
           <Icon name="library" size={48} />
           <h3>Your library is empty</h3>
@@ -158,16 +171,24 @@ function SelectionBar({ tracks, clear }: { tracks: Track[]; clear: () => void })
       {tracks.length === 1 && <button className="btn" onClick={() => startRadio(tracks[0])}>Start radio</button>}
       {tracks.length === 1 && <button className="btn" onClick={() => api.revealInExplorer(tracks[0].path)}>Show in Explorer</button>}
       <button className="btn" onClick={() => Promise.all(tracks.slice(0, 50).map((t) => api.analyzeTrack(t.id))).then(() => toast("Analysis complete"))}>Re-analyse</button>
+      <button className="btn" onClick={() => setState({ selection: tracks.map((t) => t.id), view: "tools" })}><Icon name="tools" size={14} /> Tools…</button>
       <button className="btn ghost" onClick={clear}>Clear</button>
     </div>
   );
 }
 
-const ROW = 34;
-function TrackTable({ list, sel, setSel, sort, setSort, onPlay }: {
+export function TrackTable({ list, sel, setSel, sort, setSort, onPlay, ctx }: {
   list: Track[]; sel: Set<number>; setSel: (s: Set<number>) => void; sort: { key: SortKey; dir: 1 | -1 };
-  setSort: (s: { key: SortKey; dir: 1 | -1 }) => void; onPlay: (t: Track) => void;
+  setSort: (s: { key: SortKey; dir: 1 | -1 }) => void; onPlay: (t: Track) => void; ctx: Ctx;
 }) {
+  const colIds = usePrefs((p) => p.columns);
+  const colorRules = usePrefs((p) => p.colorRules);
+  const compact = usePrefs((p) => p.layout.compactRows);
+  usePrefs((p) => p.virtualTags);
+  const ROW = compact ? 27 : 34;
+  const cols = colIds.map(colDef).filter((c): c is ColDef => !!c);
+  const grid = cols.map((c) => c.width).join(" ");
+  const anyColor = colorRules.some((r) => r.enabled);
   const ref = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState(0);
   const [height, setHeight] = useState(600);
@@ -197,34 +218,116 @@ function TrackTable({ list, sel, setSel, sort, setSort, onPlay }: {
     setSel(n);
   };
   return (
-    <div className="track-table">
+    <div className={`track-table ${compact ? "compact" : ""}`} style={{ ["--cols" as string]: grid }}>
       <div className="tr thead">
-        {head("title", "Title", "c-title")}{head("artist", "Artist", "c-artist")}{head("album", "Album", "c-album")}
-        {head("format", "Format", "c-fmt")}{head("bpm", "BPM", "c-num")}{head("camelot", "Key", "c-num")}
-        {head("dr", "DR", "c-num")}{head("duration", "Time", "c-num")}{head("playCount", "Plays", "c-num")}
+        {cols.map((c) => <React.Fragment key={c.id}>{head(c.id, c.label, c.cls)}</React.Fragment>)}
       </div>
       <div className="tbody" ref={ref} onScroll={(e) => setScroll((e.target as HTMLDivElement).scrollTop)}>
         <div style={{ height: list.length * ROW, position: "relative" }}>
           {list.slice(first, last).map((t, k) => {
             const i = first + k;
-            const fake = t.verdict?.startsWith("FAKE") || t.verdict?.startsWith("Suspicious");
+            const rc = anyColor ? colorFor(t, ctx, colorRules) : null;
             return (
-              <div key={t.id} className={`tr ${sel.has(t.id) ? "selected" : ""} ${playingId === t.id ? "playing" : ""}`} style={{ position: "absolute", top: i * ROW, height: ROW, left: 0, right: 0 }}
+              <div key={t.id} className={`tr ${sel.has(t.id) ? "selected" : ""} ${playingId === t.id ? "playing" : ""} ${rc ? "rc-" + rc.style : ""}`}
+                style={{ position: "absolute", top: i * ROW, height: ROW, left: 0, right: 0, ...(rc ? { ["--rc" as string]: rc.color } : {}) }}
                 onClick={(e) => click(e, i, t)} onDoubleClick={() => onPlay(t)}
                 draggable onDragStart={(e) => e.dataTransfer.setData("application/x-wa-items", JSON.stringify([trackToItem(t)]))}>
-                <div className="td c-title">{playingId === t.id && <Icon name="play" size={12} />} {t.title}</div>
-                <div className="td c-artist">{t.artist}</div>
-                <div className="td c-album">{t.album}</div>
-                <div className="td c-fmt"><span className={`fmt ${t.bitDepth >= 24 || t.sampleRate > 48000 ? "hires" : ""}`}>{formatOf(t)}</span>{fake && <span className="fmt warn" title={t.verdict ?? ""}>!</span>}</div>
-                <div className="td c-num">{t.bpm ? t.bpm.toFixed(0) : ""}</div>
-                <div className="td c-num">{t.camelot ?? ""}</div>
-                <div className="td c-num">{t.dr ? Math.round(t.dr) : ""}</div>
-                <div className="td c-num">{fmtTime(t.duration)}</div>
-                <div className="td c-num">{t.playCount || ""}</div>
+                {cols.map((c) => <div key={c.id} className={`td ${c.cls}`}>{c.render(t, ctx, playingId === t.id)}</div>)}
               </div>
             );
           })}
         </div>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ columns
+export interface ColDef { id: string; label: string; width: string; cls: string; render: (t: Track, ctx: Ctx, playing: boolean) => React.ReactNode }
+const NUMERIC = new Set(["year", "decade", "trackNo", "discNo", "duration", "sampleRate", "bitDepth", "bitrate", "channels", "fileSize", "playCount", "bpm", "key", "musicalKey", "energy", "lufs", "dr", "albumTracks", "albumMissing", "lastPlayed", "addedAt"]);
+const SPECIAL: Record<string, Omit<ColDef, "id">> = {
+  title: { label: "Title", width: "minmax(140px, 2.2fr)", cls: "c-title", render: (t, _c, p) => <>{p && <Icon name="play" size={12} />} {t.title}</> },
+  artist: { label: "Artist", width: "minmax(90px, 1.4fr)", cls: "c-artist", render: (t) => t.artist },
+  album: { label: "Album", width: "minmax(90px, 1.6fr)", cls: "c-album", render: (t) => t.album },
+  format: {
+    label: "Format", width: "120px", cls: "c-fmt", render: (t) => {
+      const fake = t.verdict?.startsWith("FAKE") || t.verdict?.startsWith("Suspicious");
+      return <><span className={`fmt ${isHires(t) ? "hires" : ""}`}>{formatOf(t)}</span>{fake && <span className="fmt warn" title={t.verdict ?? ""}>!</span>}</>;
+    },
+  },
+  rating: { label: "Rating", width: "92px", cls: "c-rating", render: (t) => <Stars t={t} /> },
+  duration: { label: "Time", width: "56px", cls: "c-num", render: (t) => fmtTime(t.duration) },
+  key: { label: "Key", width: "50px", cls: "c-num", render: (t) => t.camelot ?? "" },
+  playCount: { label: "Plays", width: "50px", cls: "c-num", render: (t) => t.playCount || "" },
+  path: { label: "Path", width: "minmax(140px, 2fr)", cls: "c-path", render: (t) => t.path.split("?")[0] },
+};
+export function colDef(id: string): ColDef | null {
+  const s = SPECIAL[id];
+  if (s) return { id, ...s };
+  const f = fieldById(id);
+  if (!f) return null;
+  const num = NUMERIC.has(id);
+  const width = f.type === "date" ? "92px" : f.type === "bool" ? "64px" : num ? (["sampleRate", "lufs", "fileSize", "bitrate"].includes(id) ? "76px" : "54px") : f.virtual ? "minmax(80px, 1.1fr)" : "minmax(80px, 1.2fr)";
+  return { id, label: f.label, width, cls: num || f.type === "bool" || f.type === "date" ? "c-num" : "c-text", render: (t, c) => formatValue(f, f.get(t, c)) };
+}
+
+function Stars({ t }: { t: Track }) {
+  const [hover, setHover] = useState(0);
+  const set = async (n: number) => {
+    const r = t.rating === n ? 0 : n;
+    await api.setRating(t.id, r);
+    setState((s) => ({ tracks: s.tracks.map((x) => (x.id === t.id ? { ...x, rating: r } : x)) }));
+  };
+  const shown = hover || t.rating;
+  return (
+    <span className="stars" onMouseLeave={() => setHover(0)} onDoubleClick={(e) => e.stopPropagation()}>
+      {[1, 2, 3, 4, 5].map((n) => (
+        <button key={n} className={n <= shown ? "on" : ""} onMouseEnter={() => setHover(n)} onClick={(e) => { e.stopPropagation(); set(n); }} aria-label={`${n} stars`}>★</button>
+      ))}
+    </span>
+  );
+}
+
+export function sortTracks(l: Track[], sort: { key: string; dir: 1 | -1 }, ctx: Ctx): Track[] {
+  const k = sort.key;
+  if (k === "artist") {
+    const v = (t: Track) => `${t.albumArtist || t.artist} ${t.album} ${String(t.discNo ?? 0).padStart(2, "0")}${String(t.trackNo ?? 0).padStart(3, "0")}`.toLowerCase();
+    return l.map((t) => [v(t), t] as const).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0) * sort.dir).map((x) => x[1]);
+  }
+  if (k === "format") return [...l].sort((a, b) => (a.sampleRate * 100 + a.bitDepth - (b.sampleRate * 100 + b.bitDepth)) * sort.dir);
+  const f = fieldById(k === "camelot" ? "key" : k);
+  if (!f) return l;
+  return l.map((t) => [f.get(t, ctx), t] as const).sort((a, b) => cmp(a[0], b[0]) * sort.dir).map((x) => x[1]);
+}
+
+function ColumnChooser({ onClose }: { onClose: () => void }) {
+  const cols = usePrefs((p) => p.columns);
+  usePrefs((p) => p.virtualTags);
+  const fields = [...new Set(["title", "artist", "album", "format", "rating", ...allFields().map((f) => f.id)])];
+  const label = (id: string) => colDef(id)?.label ?? id;
+  const toggle = (id: string) => setPrefs({ columns: cols.includes(id) ? cols.filter((c) => c !== id) : [...cols, id] });
+  const move = (id: string, d: number) => {
+    const i = cols.indexOf(id), j = i + d;
+    if (i < 0 || j < 0 || j >= cols.length) return;
+    const n = [...cols]; [n[i], n[j]] = [n[j], n[i]]; setPrefs({ columns: n });
+  };
+  return (
+    <div className="popover col-chooser" onMouseLeave={onClose}>
+      <div className="popover-head"><b>Columns</b><span className="spacer" /><button className="btn small" onClick={() => setPrefs({ columns: DEFAULT_COLUMNS })}>Reset</button></div>
+      <div className="col-shown">
+        {cols.map((id) => (
+          <div key={id} className="col-item on">
+            <input type="checkbox" checked onChange={() => toggle(id)} disabled={id === "title"} />
+            <span>{label(id)}</span>
+            <IconButton icon="up" title="Move left" size={12} onClick={() => move(id, -1)} />
+            <IconButton icon="down" title="Move right" size={12} onClick={() => move(id, 1)} />
+          </div>
+        ))}
+      </div>
+      <div className="col-more">
+        {fields.filter((id) => !cols.includes(id)).map((id) => (
+          <label key={id} className="col-item"><input type="checkbox" checked={false} onChange={() => toggle(id)} /> <span>{label(id)}</span>{id.startsWith("v:") && <span className="muted small"> virtual</span>}</label>
+        ))}
       </div>
     </div>
   );
@@ -455,59 +558,178 @@ export function Queue() {
   );
 }
 
-// ------------------------------------------------------------------ Playlists
+// ------------------------------------------------------------------ Playlists (static + smart, tabbed)
+type PlTab = { kind: "static"; id: number } | { kind: "smart"; id: string };
+const tabKey = (t: PlTab) => `${t.kind}:${t.id}`;
+// keep open tabs while switching views
+let openTabsMem: PlTab[] = [];
+let activeMem: string | null = null;
+
 export function Playlists() {
   const [pls, setPls] = useState<Playlist[]>([]);
-  const [open, setOpen] = useState<Playlist | null>(null);
-  const [items, setItems] = useState<QueueItem[]>([]);
+  const smart = usePrefs((p) => p.smartPlaylists);
+  const tabbed = usePrefs((p) => p.layout.tabbedPlaylists);
+  const vts = usePrefs((p) => p.virtualTags);
+  const tracks = useStore((s) => s.tracks);
+  const ctx = useMemo(() => buildCtx(tracks), [tracks, vts]);
+  const [tabs, setTabsRaw] = useState<PlTab[]>(openTabsMem);
+  const [active, setActiveRaw] = useState<string | null>(activeMem);
+  const setTabs = (t: PlTab[]) => { openTabsMem = t; setTabsRaw(t); };
+  const setActive = (k: string | null) => { activeMem = k; setActiveRaw(k); };
   const reload = () => api.playlists().then(setPls);
   useEffect(() => {
     reload();
   }, []);
-  useEffect(() => {
-    if (open) api.playlistItems(open.id).then(setItems);
-  }, [open]);
+  // drop tabs whose playlist was deleted
+  const valid = tabs.filter((t) => (t.kind === "static" ? pls.some((p) => p.id === t.id) || !pls.length : smart.some((s) => s.id === t.id)));
+  const openTab = (t: PlTab) => {
+    const k = tabKey(t);
+    if (!tabbed) setTabs([t]);
+    else if (!valid.some((x) => tabKey(x) === k)) setTabs([...valid, t]);
+    setActive(k);
+  };
+  const closeTab = (k: string) => {
+    const i = valid.findIndex((t) => tabKey(t) === k);
+    const n = valid.filter((t) => tabKey(t) !== k);
+    setTabs(n);
+    if (active === k) setActive(n.length ? tabKey(n[Math.max(0, i - 1)]) : null);
+  };
+  const cur = valid.find((t) => tabKey(t) === active) ?? null;
+  const smartCount = (sp: SmartPlaylist) => evaluateSmart(sp, tracks, ctx).length;
+  const tabLabel = (t: PlTab) => (t.kind === "static" ? pls.find((p) => p.id === t.id)?.name : smart.find((s) => s.id === t.id)?.name) ?? "…";
+
   return (
     <div className="view playlists">
       <div className="pl-side">
         <button className="btn primary" onClick={async () => {
           const name = prompt("New playlist name");
-          if (name) { await api.playlistCreate(name); reload(); }
+          if (name) { const id = await api.playlistCreate(name); await reload(); openTab({ kind: "static", id }); }
         }}><Icon name="plus" size={14} /> New playlist</button>
+        <button className="btn" onClick={() => { const sp = newSmart(); setPrefs((p) => ({ smartPlaylists: [...p.smartPlaylists, sp] })); openTab({ kind: "smart", id: sp.id }); }}>
+          <Icon name="bolt" size={14} /> New smart playlist
+        </button>
+        <div className="pl-section">Smart playlists</div>
+        {smart.map((sp) => (
+          <button key={sp.id} className={`pl-row ${active === "smart:" + sp.id ? "on" : ""}`} onClick={() => openTab({ kind: "smart", id: sp.id })}>
+            <Icon name="bolt" size={16} /> <span>{sp.name}</span> <span className="muted">{smartCount(sp)}</span>
+          </button>
+        ))}
+        <div className="pl-section">Playlists</div>
         {pls.map((p) => (
-          <button key={p.id} className={`pl-row ${open?.id === p.id ? "on" : ""}`} onClick={() => setOpen(p)}>
+          <button key={p.id} className={`pl-row ${active === "static:" + p.id ? "on" : ""}`} onClick={() => openTab({ kind: "static", id: p.id })}>
             <Icon name="playlists" size={16} /> <span>{p.name}</span> <span className="muted">{p.count}</span>
           </button>
         ))}
       </div>
       <div className="pl-main">
-        {open ? (
-          <Panel title={open.name} actions={<>
-            <button className="btn" onClick={() => playItems(items)}><Icon name="play" size={14} /> Play</button>
-            <button className="btn" onClick={() => enqueue(items)}>Enqueue</button>
-            <button className="btn" onClick={async () => { const n = prompt("Rename playlist", open.name); if (n) { await api.playlistRename(open.id, n); reload(); setOpen({ ...open, name: n }); } }}>Rename</button>
-            <button className="btn danger" onClick={async () => { if (confirm(`Delete playlist “${open.name}”?`)) { await api.playlistDelete(open.id); setOpen(null); reload(); } }}>Delete</button>
-          </>}>
-            {items.map((it, i) => (
-              <div key={i} className="queue-row" onDoubleClick={() => playItems(items, i)}>
-                <span className="qi-n">{i + 1}</span>
-                <span className={`src-badge ${it.kind}`}>{it.kind === "youtube" ? serviceById(itemService(it)).short.toUpperCase() : "LOCAL"}</span>
-                <span className="qi-title">{it.title}</span>
-                <span className="qi-artist">{it.artist}</span>
-                <IconButton icon="close" title="Remove from playlist" size={14} onClick={async () => {
-                  const n = items.filter((_, k) => k !== i);
-                  await api.playlistSetItems(open.id, n);
-                  setItems(n);
-                  reload();
-                }} />
-              </div>
-            ))}
-            {!items.length && <p className="muted">Empty playlist. Select tracks in the library and choose “Add to playlist”.</p>}
-          </Panel>
+        {tabbed && valid.length > 0 && (
+          <div className="pl-tabs" role="tablist">
+            {valid.map((t) => {
+              const k = tabKey(t);
+              return (
+                <div key={k} role="tab" aria-selected={k === active} className={`pl-tab ${k === active ? "on" : ""}`} onClick={() => setActive(k)}
+                  onAuxClick={(e) => { if (e.button === 1) closeTab(k); }}>
+                  <Icon name={t.kind === "smart" ? "bolt" : "playlists"} size={13} />
+                  <span>{tabLabel(t)}</span>
+                  <button className="pl-tab-x" onClick={(e) => { e.stopPropagation(); closeTab(k); }} aria-label="Close tab">×</button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {cur?.kind === "static" ? (
+          <StaticPlaylist key={tabKey(cur)} pl={pls.find((p) => p.id === cur.id)} reload={reload} onDeleted={() => closeTab(tabKey(cur))} />
+        ) : cur?.kind === "smart" && smart.find((s) => s.id === cur.id) ? (
+          <SmartPlaylistView key={tabKey(cur)} sp={smart.find((s) => s.id === cur.id)!} ctx={ctx} reloadStatic={reload} onDeleted={() => closeTab(tabKey(cur))} />
         ) : (
-          <p className="muted pad">Select a playlist. Playlists can mix local files and YouTube Music tracks.</p>
+          <p className="muted pad">Select a playlist. Playlists can mix local files and streaming tracks. Smart playlists update themselves from rules (for example: rating ≥ 4, played fewer than 3 times, FLAC).</p>
         )}
       </div>
+    </div>
+  );
+}
+
+function StaticPlaylist({ pl, reload, onDeleted }: { pl?: Playlist; reload: () => void; onDeleted: () => void }) {
+  const [items, setItems] = useState<QueueItem[]>([]);
+  useEffect(() => {
+    if (pl) api.playlistItems(pl.id).then(setItems);
+  }, [pl?.id]);
+  if (!pl) return <p className="muted pad">Loading…</p>;
+  return (
+    <Panel title={pl.name} actions={<>
+      <button className="btn" onClick={() => playItems(items)}><Icon name="play" size={14} /> Play</button>
+      <button className="btn" onClick={() => enqueue(items)}>Enqueue</button>
+      <button className="btn" onClick={async () => { const n = prompt("Rename playlist", pl.name); if (n) { await api.playlistRename(pl.id, n); reload(); } }}>Rename</button>
+      <button className="btn danger" onClick={async () => { if (confirm(`Delete playlist “${pl.name}”?`)) { await api.playlistDelete(pl.id); onDeleted(); reload(); } }}>Delete</button>
+    </>}>
+      {items.map((it, i) => (
+        <div key={i} className="queue-row" onDoubleClick={() => playItems(items, i)}>
+          <span className="qi-n">{i + 1}</span>
+          <span className={`src-badge ${it.kind}`}>{it.kind === "youtube" ? serviceById(itemService(it)).short.toUpperCase() : "LOCAL"}</span>
+          <span className="qi-title">{it.title}</span>
+          <span className="qi-artist">{it.artist}</span>
+          <IconButton icon="close" title="Remove from playlist" size={14} onClick={async () => {
+            const n = items.filter((_, k) => k !== i);
+            await api.playlistSetItems(pl.id, n);
+            setItems(n);
+            reload();
+          }} />
+        </div>
+      ))}
+      {!items.length && <p className="muted">Empty playlist. Select tracks in the library and choose “Add to playlist”.</p>}
+    </Panel>
+  );
+}
+
+function SmartPlaylistView({ sp, ctx, reloadStatic, onDeleted }: { sp: SmartPlaylist; ctx: Ctx; reloadStatic: () => void; onDeleted: () => void }) {
+  const tracks = useStore((s) => s.tracks);
+  const [editing, setEditing] = useState(sp.cond.rules.length <= 1 && sp.name === "New smart playlist");
+  const list = useMemo(() => evaluateSmart(sp, tracks, ctx), [sp, tracks, ctx]);
+  const update = (p: Partial<SmartPlaylist>) => setPrefs((x) => ({ smartPlaylists: x.smartPlaylists.map((s) => (s.id === sp.id ? { ...s, ...p } : s)) }));
+  const total = list.reduce((s, t) => s + t.duration, 0);
+  const [sel, setSel] = useState<Set<number>>(new Set());
+  const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
+  const shown = sort ? sortTracks(list, sort, ctx) : list;
+  return (
+    <div className="smart-pl">
+      <Panel title={<span className="smart-title"><Icon name="bolt" size={16} /> <input value={sp.name} onChange={(e) => update({ name: e.target.value })} aria-label="Smart playlist name" /></span>} actions={<>
+        <button className="btn primary" onClick={() => playItems(list.map(trackToItem))} disabled={!list.length}><Icon name="play" size={14} /> Play</button>
+        <button className="btn" onClick={() => enqueue(list.map(trackToItem))} disabled={!list.length}>Enqueue</button>
+        <button className={`btn ${editing ? "on" : ""}`} onClick={() => setEditing(!editing)}><Icon name="edit" size={14} /> {editing ? "Done" : "Edit rules"}</button>
+        <button className="btn" title="Save the current result as a normal playlist" onClick={async () => {
+          const id = await api.playlistCreate(`${sp.name} (snapshot)`);
+          await api.playlistSetItems(id, list.map(trackToItem));
+          reloadStatic();
+          toast("Saved as a normal playlist");
+        }}>Snapshot</button>
+        <button className="btn danger" onClick={() => { if (confirm(`Delete smart playlist “${sp.name}”?`)) { onDeleted(); setPrefs((x) => ({ smartPlaylists: x.smartPlaylists.filter((s) => s.id !== sp.id) })); } }}>Delete</button>
+      </>}>
+        {editing ? (
+          <>
+            <GroupEditor g={sp.cond} onChange={(cond) => update({ cond })} />
+            <div className="smart-opts">
+              <span>Sort by</span>
+              <FieldSelect value={sp.sort} onChange={(v) => update({ sort: v })} includeRandom />
+              {sp.sort !== "random" && (
+                <select className="btn" value={sp.dir} onChange={(e) => update({ dir: +e.target.value as 1 | -1 })}>
+                  <option value={1}>ascending</option><option value={-1}>descending</option>
+                </select>
+              )}
+              <span>Limit to</span>
+              <input type="number" min={0} value={sp.limit} onChange={(e) => update({ limit: Math.max(0, +e.target.value || 0) })} className="rule-val small" />
+              <select className="btn" value={sp.limitBy} onChange={(e) => update({ limitBy: e.target.value as SmartPlaylist["limitBy"] })}>
+                <option value="tracks">tracks</option><option value="minutes">minutes</option>
+              </select>
+              <span className="muted small">(0 = no limit)</span>
+            </div>
+          </>
+        ) : (
+          <p className="muted small smart-desc">{describe(sp.cond) || "All tracks"}{sp.limit ? ` · first ${sp.limit} ${sp.limitBy}` : ""}</p>
+        )}
+        <p className="muted small">{list.length} tracks · {fmtTime(total)} · updates automatically as your library changes</p>
+      </Panel>
+      <TrackTable list={shown} sel={sel} setSel={setSel} sort={sort ?? { key: "", dir: 1 }} setSort={setSort}
+        onPlay={(t) => { const items = shown.map(trackToItem); playItems(items, Math.max(0, shown.indexOf(t))); }} ctx={ctx} />
     </div>
   );
 }

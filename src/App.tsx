@@ -11,6 +11,8 @@ import { AutoPlay, SleepCountdown } from "./features/AutoPlay";
 import { setAutoPlay, toggleFavorite } from "./autoplay";
 import { initAdaptive } from "./adaptive";
 import { Library, Playlists, Queue } from "./features/Library";
+import { LibraryTools } from "./features/LibraryTools";
+import { loadPrefs, setLayout, usePrefs } from "./rules";
 import { CinemaMode, NowPlaying, SignalPath } from "./features/NowPlaying";
 import { ArtistBioView } from "./features/ArtistBio";
 import { Metadata, Settings, Streaming, Themes } from "./features/System";
@@ -59,6 +61,7 @@ function View({ id }: { id: ViewId }) {
     case "metadata": return <Metadata />;
     case "themes": return <Themes />;
     case "settings": return <Settings />;
+    case "tools": return <LibraryTools />;
     default: return <NowPlaying />;
   }
 }
@@ -318,7 +321,8 @@ function Transport() {
       {t.item?.trackId && <IconButton icon="heart" title={fav ? "Remove from favourites" : "Add to favourites"} active={fav} className={fav ? "fav-on" : ""} onClick={() => toggleFavorite(t.item!.trackId!)} size={16} />}
       <IconButton icon="infinity" title={endless ? "Endless Auto-Play: on" : "Endless Auto-Play: off"} active={endless} onClick={() => setAutoPlay({ enabled: !endless })} size={16} />
       <IconButton icon="cinema" title="Cinema mode (C)" onClick={() => setState({ cinema: true })} size={16} />
-      <IconButton icon="hud" title={hudOpen ? "Hide Focus HUD" : "Show Focus HUD"} active={hudOpen} onClick={() => toggleHud()} size={16} />
+      <IconButton icon="hud" title={hudOpen ? "Hide mini player" : "Mini player (Focus HUD)"} active={hudOpen} onClick={() => toggleHud()} size={16} />
+      <IconButton icon="theater" title="Theater Mode (T)" onClick={() => toggleTheater()} size={16} />
     </div>
   );
   switch (theme.layout) {
@@ -465,12 +469,15 @@ function Keyboard() {
       else if (e.key === "ArrowRight" && e.shiftKey) seek(livePosition() + 10);
       else if (e.key === "ArrowLeft" && e.shiftKey) seek(Math.max(0, livePosition() - 10));
       else if (e.key.toLowerCase() === "c" && !e.ctrlKey) setState((s) => ({ cinema: !s.cinema }));
+      else if (e.key.toLowerCase() === "t" && !e.ctrlKey) toggleTheater();
       else if (e.key.toLowerCase() === "m" && !e.ctrlKey) toggleMute();
       else if (e.key === "ArrowUp" && !e.ctrlKey) { e.preventDefault(); nudgeVolume(5); }
       else if (e.key === "ArrowDown" && !e.ctrlKey) { e.preventDefault(); nudgeVolume(-5); }
     };
+    const th = () => toggleTheater(true);
     window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
+    window.addEventListener("dk-theater", th);
+    return () => { window.removeEventListener("keydown", k); window.removeEventListener("dk-theater", th); };
   }, []);
   return null;
 }
@@ -562,25 +569,36 @@ function FullPlayerQueue() {
   );
 }
 
+/** Theater Mode: full-screen window + the full-screen player (art or music video, lyrics). */
+export function toggleTheater(on?: boolean) {
+  const next = on ?? !getState().theater;
+  setState(next ? { theater: true, fullPlayer: true } : { theater: false, fullPlayer: false });
+  getCurrentWindow().setFullscreen(next).catch(() => {});
+}
+
 function FullPlayer() {
   const open = useStore((s) => s.fullPlayer);
+  const theater = useStore((s) => s.theater);
   const tab = useStore((s) => s.fullPlayerTab);
   const t = useTransport();
   const videoMode = useStore((s) => s.videoMode);
   const [top, setTop] = useState(0);
   useEffect(() => {
     if (!open) return;
-    const measure = () => setTop(document.querySelector(".app > .titlebar")?.getBoundingClientRect().bottom ?? 0);
+    const measure = () => setTop(getState().theater ? 0 : document.querySelector(".app > .titlebar")?.getBoundingClientRect().bottom ?? 0);
     measure();
     window.addEventListener("resize", measure);
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setState({ fullPlayer: false }); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { if (getState().theater) toggleTheater(false); else setState({ fullPlayer: false }); } };
     window.addEventListener("keydown", esc);
     return () => { window.removeEventListener("resize", measure); window.removeEventListener("keydown", esc); };
-  }, [open]);
+  }, [open, theater]);
+  // leaving the player also leaves Theater Mode
+  useEffect(() => { if (!open && getState().theater) toggleTheater(false); }, [open]);
   if (!open) return null;
   const album = t.item?.album;
+  const close = () => (theater ? toggleTheater(false) : setState({ fullPlayer: false }));
   return (
-    <div className="fp" style={{ top }} role="dialog" aria-label="Full-screen player">
+    <div className={`fp ${theater ? "theater" : ""}`} style={{ top }} role="dialog" aria-label={theater ? "Theater Mode" : "Full-screen player"}>
       <div className="fp-bg" aria-hidden>
         {t.cover && <img src={t.cover} alt="" />}
       </div>
@@ -592,7 +610,7 @@ function FullPlayer() {
               <VideoBar />
             </div>
           ) : (
-            <button className="fp-art" onClick={() => setState({ fullPlayer: false })} title="Close (Esc)">
+            <button className="fp-art" onClick={close} title="Close (Esc)">
               {t.cover ? <img src={t.cover} alt={`${t.title} cover`} /> : <span className="fp-art-empty"><Icon name="disc" size={90} /></span>}
             </button>
           )}
@@ -626,12 +644,54 @@ function FullPlayer() {
             <button className={`fp-vid-toggle ${videoMode ? "on" : ""}`} onClick={() => setState({ videoMode: !videoMode })} title="Show the music video instead of the album art">
               <Icon name="cinema" size={14} /> {videoMode ? "Video" : "Art"}
             </button>
-            <IconButton icon="close" title="Close (Esc)" size={16} onClick={() => setState({ fullPlayer: false })} className="fp-close" />
+            <IconButton icon="theater" title={theater ? "Leave Theater Mode (T)" : "Theater Mode (T)"} active={theater} size={16} onClick={() => toggleTheater()} />
+            <IconButton icon="close" title="Close (Esc)" size={16} onClick={close} className="fp-close" />
           </div>
           <div className="fp-panel">{tab === "lyrics" ? <FullPlayerLyrics /> : tab === "artist" ? <div className="fp-artist-bio"><ArtistBioView compact /></div> : <FullPlayerQueue />}</div>
         </section>
       </div>
     </div>
+  );
+}
+
+// ------------------------------------------------------------------ optional right-hand panel
+function SidePanel() {
+  const mode = usePrefs((p) => p.layout.aside);
+  const width = usePrefs((p) => p.layout.asideWidth);
+  const t = useTransport();
+  const drag = (e: { clientX: number; preventDefault(): void }) => {
+    e.preventDefault();
+    const x0 = e.clientX, w0 = width;
+    const move = (m: PointerEvent) => setLayout({ asideWidth: Math.round(Math.min(620, Math.max(220, w0 + (x0 - m.clientX)))) });
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  return (
+    <aside className={`side-panel side-${mode}`} aria-label="Side panel">
+      <div className="side-grip" onPointerDown={drag} title="Drag to resize" />
+      <div className="side-head">
+        <select className="btn small" value={mode} onChange={(e) => setLayout({ aside: e.target.value as typeof mode })} aria-label="Side panel content">
+          <option value="queue">Queue</option><option value="lyrics">Lyrics</option><option value="artist">Artist</option><option value="cover">Now playing</option>
+        </select>
+        <span className="spacer" />
+        <IconButton icon="close" title="Hide side panel" size={14} onClick={() => setLayout({ aside: "none" })} />
+      </div>
+      <div className="side-body">
+        {mode === "queue" ? <FullPlayerQueue /> : mode === "lyrics" ? <FullPlayerLyrics /> : mode === "artist" ? <ArtistBioView compact /> : (
+          <div className="side-now">
+            <button className="side-cover" onClick={() => setState({ fullPlayer: true })} title="Full-screen player">
+              {t.cover ? <img src={t.cover} alt="" /> : <Icon name="disc" size={64} />}
+            </button>
+            <strong>{t.title || "Nothing playing"}</strong>
+            <span className="muted">{t.artist}</span>
+            <div className="side-progress"><span className="t-time">{fmtTime(t.position)}</span><Progress /><span className="t-time">{fmtTime(t.duration)}</span></div>
+            <Buttons />
+            <SignalPath compact />
+          </div>
+        )}
+      </div>
+    </aside>
   );
 }
 
@@ -669,7 +729,13 @@ export default function App() {
   useEffect(() => {
     initPlayer().then(() => { initIntegrations(); initLyrics(); initMods(); initVideo(); });
     initAdaptive();
+    loadPrefs();
   }, []);
+  const navMode = usePrefs((p) => p.layout.nav);
+  const aside = usePrefs((p) => p.layout.aside);
+  const asideW = usePrefs((p) => p.layout.asideWidth);
+  const compact = usePrefs((p) => p.layout.compactRows);
+  const showAside = aside !== "none" && view !== "nowplaying";
   // cinema layout: idle-hide chrome
   const [idle, setIdle] = useState(false);
   useEffect(() => {
@@ -681,7 +747,7 @@ export default function App() {
     return () => { window.removeEventListener("pointermove", wake); clearTimeout(t); };
   }, [theme.layout]);
   return (
-    <div className={`app ${idle ? "idle" : ""} view-${view}`}>
+    <div className={`app ${idle ? "idle" : ""} view-${view} nav-${navMode} ${compact ? "compact-rows" : ""}`}>
       <div className="surface" aria-hidden />
       {theme.layout === "cinema" && view !== "nowplaying" && (
         <div className="cinema-bg"><Visualizer viz={viz} cover={cover} fps={30} /></div>
@@ -689,10 +755,20 @@ export default function App() {
       <Particles kind={theme.particles} />
       <TitleBar />
       <Nav />
-      <main className="main" key={theme.layout}>
-        {LARGE_TITLE_THEMES.has(theme.id) && view !== "nowplaying" && view !== "youtube" && <PageTitle view={view} />}
-        <View id={view} />
-      </main>
+      {showAside ? (
+        <main className="main has-aside" key={theme.layout} style={{ ["--aside-w" as string]: `${asideW}px` }}>
+          <div className="main-col">
+            {LARGE_TITLE_THEMES.has(theme.id) && view !== "youtube" && <PageTitle view={view} />}
+            <View id={view} />
+          </div>
+          <SidePanel />
+        </main>
+      ) : (
+        <main className="main" key={theme.layout}>
+          {LARGE_TITLE_THEMES.has(theme.id) && view !== "nowplaying" && view !== "youtube" && <PageTitle view={view} />}
+          <View id={view} />
+        </main>
+      )}
       <Transport />
       <CinemaMode />
       <FullPlayer />

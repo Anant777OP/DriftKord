@@ -72,6 +72,13 @@ const P: Record<string, string> = {
   import: "M12 3v12M7 10l5 5 5-5M4 17v3h16v-3",
   cast: "M3 18a3 3 0 0 1 3 3M3 14a7 7 0 0 1 7 7M3 10a11 11 0 0 1 11 11M3 7V5h18v14h-5",
   chip: "M7 7h10v10H7zM9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4",
+  tools: "M14.5 6.5a4 4 0 0 0 5 5L21 13l-2 2-1.5-1.5a4 4 0 0 0-5-5zM13 11l-8 8a1.4 1.4 0 0 0 2 2l8-8",
+  columns: "M4 5h16v14H4zM9.5 5v14M14.5 5v14",
+  inbox: "M3 13l3-8h12l3 8v6H3zM3 13h5l1.5 2.5h5L16 13h5",
+  bolt: "M13 3L5 13.5h6L10 21l8-10.5h-6z",
+  theater: "M3 5h18v12H3zM8 21h8M12 17v4M10 9v4l4-2z",
+  layout: "M4 4h16v16H4zM4 9h16M10 9v11",
+  copy: "M8 8h11v12H8zM5 16V4h11",
 };
 
 export function Icon({ name, size = 20, className, title }: { name: keyof typeof P | string; size?: number; className?: string; title?: string }) {

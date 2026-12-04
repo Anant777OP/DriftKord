@@ -94,6 +94,17 @@ You need Windows 10 (version 1809 or later) or Windows 11, 64-bit. Windows 11 al
 - **Tag editor** with batch editing, including Composer, Conductor, Label, Catalog #, ISRC, Dynamic Range and more. Also cover art, tags from file names, and ReplayGain scanning.
 - **Acoustic X-Ray:** spectrum, LUFS, dynamic range, phase correlation, and **fake-lossless detection**.
 - **Mood-Terrain:** a 3D map of your library by energy and brightness.
+- **Library Tools:**
+  - **Auto-Tag:** looks up missing tags on MusicBrainz, plus album art, lyrics (.lrc) and artist photos. It guesses from file names when tags are empty, and shows a preview so you can review before anything is written.
+  - **Organize:** renames and moves files into `Artist\Album\Track` (or your own pattern, e.g. `{albumartist}\[{year} - ]{album}\{track:2} {title}`). Lyrics files and folder art move with them, and you can undo.
+  - **Duplicates:** finds the same song or identical files and keeps the best copy (lossless, hi-res, rating, plays). Extras can be removed from the library or sent to the Recycle Bin.
+  - **Missing files:** relinks moved files by name, keeping ratings, play counts and playlists, or removes them.
+  - **Bulk convert:** FLAC, ALAC, WAV, MP3, AAC or Opus, with a bit depth and sample rate of your choice. Tags and covers are kept.
+  - **CUE sheets:** splits album images into separate tagged tracks, and generates `.cue` sheets for albums.
+- **Smart playlists:** build them from rules with nested all/any groups (e.g. rating ≥ 4 *and* played fewer than 3 times *and* FLAC). They support sorting and limits, update live and can be saved as a normal playlist. Playlists open in tabs.
+- **Virtual tags:** fields calculated by formulas without touching your files, e.g. `if(year, decade(year) & "s", "")` or "album missing tracks". Use them as columns, in rules and in file-name patterns.
+- **Inbox:** a staging area for new downloads, kept apart from the main library. Fix tags and art there, then move everything into the library in one click.
+- **Custom columns** (including clickable star ratings) and **conditional colour-coding** of rows by rating, format, play count or any rule.
 
 ### Look and feel
 - **57 themes in 12 families:** DriftKord (the default, Black and White), Gaming, Zen & Nature, Audiophile Hi-Fi, Synthwave, Minimalist, Cosmic & Sci-Fi, Brutalist, Luxury, Seasonal, Retro OS and Mobile OS.
@@ -101,6 +112,7 @@ You need Windows 10 (version 1809 or later) or Windows 11, 64-bit. Windows 11 al
 - **Mods:** your own `.css` files, `.js` scripts (opt-in) and shareable theme presets.
 - **Adaptive colours** taken from the album art.
 - **10 visualizers,** a Focus HUD overlay for gaming, and automatic **ducking** for games and calls.
+- **Modular layout:** the sidebar can be full, icons-only or hidden. Add a resizable right-hand panel (queue, lyrics, artist or now playing), reorder or hide the Now Playing sections, and use the compact mini player and full-screen **Theater Mode** (press T).
 
 ### Windows integration
 - Media keys, the Windows 11 media flyout and lock-screen controls (SMTC).
@@ -140,6 +152,7 @@ DriftKord/
 │     ├─ stretch.rs        pitch-preserving time-stretch (WSOLA)
 │     ├─ dlna.rs           UPnP/DLNA casting
 │     ├─ library.rs        SQLite library
+│     ├─ tools.rs          organize, duplicates/recycle, relink, convert, MusicBrainz auto-tag
 │     └─ ...               analysis, metadata, lyrics/video, integrations, Windows shell
 └─ docs/                   logo and screenshots
 ```
@@ -156,7 +169,7 @@ DriftKord/
 
 ## Privacy
 
-DriftKord has no account, no telemetry and no analytics. It only goes online for the things you use: streaming services, lyrics (LRCLIB, which receives the song title and artist; you can turn it off), artist biographies (MusicBrainz and Wikipedia receive the artist name; you can turn it off), music videos (YouTube), and the scrobblers or Discord integration you choose to connect.
+DriftKord has no account, no telemetry and no analytics. It only goes online for the things you use: streaming services, lyrics (LRCLIB, which receives the song title and artist; you can turn it off), artist biographies (MusicBrainz and Wikipedia receive the artist name; you can turn it off), Auto-Tag (only when you run it: MusicBrainz, the Cover Art Archive and iTunes receive the song's artist, title and album), music videos (YouTube), and the scrobblers or Discord integration you choose to connect.
 
 ## Credits
 

@@ -1,5 +1,5 @@
 // Now Playing view, Live Signal Path HUD, and Lyric-Reactive Cinema Mode.
-import { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { api, fmtRate } from "../api";
 import { Icon, IconButton, Panel, Segmented } from "../controls";
 import { getSyncedLyricsNow, setLyricOffset } from "../player";
@@ -13,6 +13,7 @@ import { setState, toast, useStore, VizId } from "../store";
 import { isSynced, parseLrc, Visualizer, VISUALIZERS, lyricAt } from "../visualizers";
 import { livePosition } from "../store";
 import { itemService, serviceById } from "../streaming";
+import { NpSection, usePrefs } from "../rules";
 
 export function SignalPath({ compact }: { compact?: boolean }) {
   const st = useStore((s) => s.status);
@@ -84,8 +85,17 @@ export function NowPlaying() {
   const [showLyrics, setShowLyrics] = useState(true);
   const adaptive = useStore((s) => s.adaptive);
   const videoMode = useStore((s) => s.videoMode);
+  const order = usePrefs((p) => p.layout.npOrder);
+  const hidden = usePrefs((p) => p.layout.npHidden);
   const item = queue[qi];
   const track = item?.trackId ? tracks.find((t) => t.id === item.trackId) : undefined;
+  const sections: Record<NpSection, React.ReactNode> = {
+    video: videoMode ? <VideoBar /> : null,
+    viz: <VizPicker />,
+    signal: <SignalPath />,
+    lyrics: <LyricsPanel />,
+    artist: <ArtistPanel />,
+  };
   const title = ytActive ? yt?.title || item?.title : item?.title;
   const artist = ytActive ? yt?.artist || item?.artist : item?.artist;
   const duration = ytActive ? yt?.duration ?? 0 : st?.duration ?? 0;
@@ -126,11 +136,7 @@ export function NowPlaying() {
           </div>
         </div>
       </div>
-      {videoMode && <VideoBar />}
-      <VizPicker />
-      <SignalPath />
-      <LyricsPanel />
-      <ArtistPanel />
+      {order.filter((id) => !hidden.includes(id)).map((id) => <React.Fragment key={id}>{sections[id]}</React.Fragment>)}
     </div>
   );
 }
