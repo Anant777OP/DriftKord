@@ -12,7 +12,7 @@ import { shuffleAll } from "../autoplay";
 import { setState, toast, useStore, VizId } from "../store";
 import { isSynced, parseLrc, Visualizer, VISUALIZERS, lyricAt } from "../visualizers";
 import { livePosition } from "../store";
-import { itemService, serviceById } from "../streaming";
+import { itemService, routedSvc, serviceById } from "../streaming";
 import { NpSection, usePrefs } from "../rules";
 
 export function SignalPath({ compact }: { compact?: boolean }) {
@@ -21,7 +21,8 @@ export function SignalPath({ compact }: { compact?: boolean }) {
   const ytActive = useStore((s) => s.ytActive);
   const ytRouted = useStore((s) => s.ytRouteEngine);
   const svc = useStore((s) => (s.ytActive ? itemService(s.queue[s.queueIndex]) : "youtube"));
-  if (ytActive && (!ytRouted || svc !== "youtube")) {
+  const routedNow = useStore((s) => routedSvc(s));
+  if (ytActive && (!ytRouted || !routedNow)) {
     const info = serviceById(svc);
     return (
       <div className={`signal-path ${compact ? "compact" : ""}`}>

@@ -2,6 +2,7 @@
 // driven by the Rust FFT stream (`live.frame`), plus Lyric-Reactive rendering: the current lyric line
 // is drawn *by the visualizer itself* so text rides the silk wave, drifts like ink, hops like animals…
 import { useEffect, useRef } from "react";
+import { LiquidCanvas } from "./liquid";
 import type { Frame } from "./api";
 import { live, livePosition, LyricLine, VizId } from "./store";
 
@@ -16,6 +17,7 @@ export const VISUALIZERS: { id: VizId; name: string; desc: string }[] = [
   { id: "ink", name: "Ink", desc: "Ink filaments drifting through a flow field, blooming on every beat" },
   { id: "orbit", name: "Orbit", desc: "Radial spectrum around a spinning record, with shockwaves on the beat" },
   { id: "horizon", name: "Horizon", desc: "Glowing ridge lines of your music receding towards a sunset" },
+  { id: "liquid", name: "Liquid", desc: "Silky liquid that flows with the bass and takes on your accent or album colours" },
 ];
 
 // ------------------------------------------------------------------ lyrics model
@@ -302,7 +304,7 @@ function post(a: DrawArgs, bloom = 0.4) {
   ctx.restore();
 }
 
-const drawers: Record<VizId, (a: DrawArgs) => void> = {
+const drawers: Record<Exclude<VizId, "liquid">, (a: DrawArgs) => void> = {
   // ---------------- Silk: layered satin ribbons with highlight edges
   silk(a) {
     backdrop(a);
@@ -1131,7 +1133,12 @@ function drawLyrics(viz: VizId, a: DrawArgs, ly: LyricView, big: boolean) {
 }
 
 // ------------------------------------------------------------------ React component
-export function Visualizer({
+export function Visualizer(p: Parameters<typeof Visualizer2D>[0]) {
+  if (p.viz === "liquid") return <LiquidCanvas className={`visualizer ${p.className ?? ""}`} audio fps={Math.min(p.fps ?? 60, 45)} scale={0.6} />;
+  return <Visualizer2D {...p} />;
+}
+
+function Visualizer2D({
   viz, cover, lyrics, duration = 0, showLyrics = false, bigLyrics = false, className, fps = 60, lyricOffset = 0,
 }: {
   viz: VizId; cover: string | null; lyrics?: LyricLine[] | null; duration?: number; showLyrics?: boolean;
@@ -1207,7 +1214,7 @@ export function Visualizer({
       lastBeats = live.beats;
       const args: DrawArgs = { ctx, w: cw, h: ch, f: live.frame, t: now / 1000, dt, beat, col: stage, st: state, cover: coverImg.current, palette: palette.current, pointer, P: pal, fx, q: dpr };
       try {
-        drawers[curViz](args);
+        (drawers[curViz as Exclude<VizId, "liquid">] ?? drawers.silk)(args);
         if (props.current.showLyrics && props.current.lyrics) {
           const ly = lyricAt(props.current.lyrics, livePosition() + props.current.lyricOffset - live.lyricLatency, props.current.duration);
           if (ly) drawLyrics(curViz, args, ly, props.current.bigLyrics);
@@ -1234,7 +1241,7 @@ export function Visualizer({
 export function Particles({ kind }: { kind: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
-    if (kind === "none") return;
+    if (kind === "none" || kind.startsWith("liquid")) return;
     const c = ref.current!;
     const ctx = c.getContext("2d")!;
     let raf = 0;

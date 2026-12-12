@@ -69,6 +69,13 @@ const P: Record<string, string> = {
   down: "M6 9l6 6 6-6",
   right: "M9 6l6 6-6 6",
   left: "M15 6l-6 6 6 6",
+  download: "M12 4v11M7 10l5 5 5-5M5 20h14",
+  reset: "M4 12a8 8 0 1 0 2.4-5.7M4 4v5h5",
+  leaf: "M5 19C5 10 11 5 20 5c0 9-5 15-14 14M5 19l7-7",
+  grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+  person: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c1-4 4-6 8-6s7 2 8 6",
+  calendar: "M4 6h16v14H4zM4 10h16M8 3v5M16 3v5",
+  clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2",
   mic: "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3M9 21h6",
   import: "M12 3v12M7 10l5 5 5-5M4 17v3h16v-3",
   cast: "M3 18a3 3 0 0 1 3 3M3 14a7 7 0 0 1 7 7M3 10a11 11 0 0 1 11 11M3 7V5h18v14h-5",
@@ -530,4 +537,59 @@ export function TitleBar() {
         </div>
       );
   }
+}
+
+// ------------------------------------------------------------------ context menu
+export interface MenuItem { label?: string; icon?: string; onClick?: () => void; sep?: boolean; disabled?: boolean; hint?: string; danger?: boolean }
+let menu: { x: number; y: number; items: MenuItem[] } | null = null;
+const menuSubs = new Set<() => void>();
+const menuNotify = () => menuSubs.forEach((f) => f());
+/** Open a right-click menu at the pointer. */
+export function openMenu(e: { clientX: number; clientY: number; preventDefault: () => void; stopPropagation: () => void }, items: MenuItem[]) {
+  e.preventDefault();
+  e.stopPropagation();
+  menu = { x: e.clientX, y: e.clientY, items: items.filter((it, i, a) => !(it.sep && (i === 0 || a[i - 1]?.sep || i === a.length - 1))) };
+  menuNotify();
+}
+export function closeMenu() { if (menu) { menu = null; menuNotify(); } }
+export function ContextMenuHost() {
+  const m = React.useSyncExternalStore((l) => { menuSubs.add(l); return () => menuSubs.delete(l); }, () => menu);
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = React.useState<{ x: number; y: number } | null>(null);
+  React.useLayoutEffect(() => {
+    if (!m || !ref.current) { setPos(null); return; }
+    const r = ref.current.getBoundingClientRect();
+    setPos({ x: Math.max(4, Math.min(m.x, innerWidth - r.width - 6)), y: Math.max(4, Math.min(m.y, innerHeight - r.height - 6)) });
+  }, [m]);
+  React.useEffect(() => {
+    if (!m) return;
+    const close = (e: Event) => { if (e.type === "keydown" && (e as KeyboardEvent).key !== "Escape") return; if (e.type === "pointerdown" && ref.current?.contains(e.target as Node)) return; closeMenu(); };
+    const t = window.setTimeout(() => {
+      window.addEventListener("pointerdown", close, true);
+      window.addEventListener("keydown", close, true);
+      window.addEventListener("blur", close);
+      window.addEventListener("resize", close);
+      window.addEventListener("wheel", close, { capture: true, passive: true });
+    });
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener("pointerdown", close, true);
+      window.removeEventListener("keydown", close, true);
+      window.removeEventListener("blur", close);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("wheel", close, true);
+    };
+  }, [m]);
+  if (!m) return null;
+  return (
+    <div ref={ref} className="ctx-menu" role="menu" style={{ left: pos?.x ?? m.x, top: pos?.y ?? m.y, visibility: pos ? "visible" : "hidden" }} onContextMenu={(e) => e.preventDefault()}>
+      {m.items.map((it, i) => it.sep ? <div key={i} className="ctx-sep" /> : (
+        <button key={i} role="menuitem" className={`ctx-item ${it.danger ? "danger" : ""}`} disabled={it.disabled} onClick={() => { closeMenu(); it.onClick?.(); }}>
+          <span className="ctx-ico">{it.icon ? <Icon name={it.icon} size={15} /> : null}</span>
+          <span className="ctx-label">{it.label}</span>
+          {it.hint && <span className="ctx-hint">{it.hint}</span>}
+        </button>
+      ))}
+    </div>
+  );
 }

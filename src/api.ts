@@ -99,9 +99,14 @@ export interface TrackAnalysis {
   bpm: number; firstBeat: number; key: string; camelot: string; energy: number; brightness: number;
   lufs: number; peak: number; dr: number; cutoffHz: number; verdict: string;
 }
+export interface UpdateInfo {
+  current: string; latest: string; newer: boolean; name: string; notes: string; url: string; published: string;
+  assetName: string; assetUrl: string; assetSize: number;
+}
+export interface MemoryUsage { workingMb: number; privateMb: number; processes: number }
 export interface YtState {
   kind: "state" | "ended" | "play" | "pause"; videoId: string | null; title: string; artist: string; album: string;
-  artUrl: string | null; position: number; duration: number; paused: boolean; volume: number; adsSkipped: number; url: string; routed?: boolean; service?: string;
+  artUrl: string | null; position: number; duration: number; paused: boolean; volume: number; adsSkipped: number; url: string; routed?: boolean; routeBlocked?: boolean; service?: string;
 }
 export interface FocusConfig { enabled: boolean; gameDuck: number; callDuck: number; autoHud: boolean }
 export interface FocusState { game: boolean; fullscreenApp: string; call: boolean; callApp: string; duck: number }
@@ -169,6 +174,11 @@ export const api = {
   computeReplaygain: (paths: string[], album: boolean, write: boolean) =>
     invoke<{ path: string; lufs: number; trackGain: number; trackPeak: number; albumGain?: number; albumPeak?: number }[]>("compute_replaygain", { paths, album, write }),
   revealInExplorer: (path: string) => invoke<void>("reveal_in_explorer", { path }),
+  openFolder: (path: string) => invoke<void>("open_folder", { path }),
+  checkUpdate: () => invoke<UpdateInfo>("check_update"),
+  installUpdate: (url: string, name: string) => invoke<void>("install_update", { url, name }),
+  liteMode: (on: boolean) => invoke<MemoryUsage>("lite_mode", { on }),
+  memoryUsage: (trim = false) => invoke<MemoryUsage>("memory_usage", { trim }),
   shellStatus: () => invoke<ShellStatus>("shell_status"),
   shellRegister: () => invoke<void>("shell_register"),
   shellUnregister: () => invoke<void>("shell_unregister"),
@@ -222,7 +232,7 @@ export const api = {
   modsOpenFolder: () => invoke<void>("mods_open_folder"),
   saveTextFile: (path: string, text: string) => invoke<void>("save_text_file", { path, text }),
   ytHide: () => invoke<void>("yt_hide"),
-  ytRoute: (on: boolean) => invoke<void>("yt_route", { on }),
+  ytRoute: (on: boolean, service = "youtube") => invoke<void>("yt_route", { on, service }),
   adblockStats: () => invoke<{ blocked: number; inspected: number }>("adblock_stats"),
   getFocusConfig: () => invoke<FocusConfig>("get_focus_config"),
   setFocusConfig: (cfg: FocusConfig) => invoke<void>("set_focus_config", { cfg }),

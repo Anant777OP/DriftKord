@@ -2,7 +2,7 @@
 // generate, virtual tags and color rules — plus the Inbox staging area shown in the Library.
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api, ConvertOpts, ConvertProgress, fmtTime, MoveResult, TagMatch, TagPatch, Track } from "../api";
 import { Icon, Panel, Segmented, Toggle } from "../controls";
 import { setState, toast, useStore } from "../store";
@@ -83,7 +83,6 @@ export function LibraryTools() {
 }
 
 // ================================================================== Auto-Tag
-interface Proposal { t: Track; match: TagMatch | null; patch: TagPatch; changes: [string, string, string][]; accept: boolean; note: string }
 const TAG_FIELDS: [keyof TagPatch, string][] = [
   ["title", "Title"], ["artist", "Artist"], ["album", "Album"], ["albumArtist", "Album artist"], ["year", "Year"],
   ["trackNo", "Track"], ["discNo", "Disc"], ["genre", "Genre"],
@@ -102,146 +101,232 @@ function current(t: Track, k: keyof TagPatch): string {
   return v == null || v === 0 ? "" : String(v);
 }
 
+// ---- matching: our own confidence, not MusicBrainz's search score
+const normTxt = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "")
+  .replace(/\s*[([][^)\]]*(feat|ft\.|with |remaster|live|explicit|clean|radio edit|album version|bonus|mono|stereo|version|edit)[^)\]]*[)\]]/g, "")
+  .replace(/\s+(feat\.?|ft\.?|featuring)\s.*$/, "").replace(/&/g, " and ").replace(/^the\s+/, "").replace(/[^a-z0-9]+/g, " ").trim();
+function sim(a: string, b: string): number {
+  const x = normTxt(a), y = normTxt(b);
+  if (!x || !y) return 0;
+  if (x === y) return 1;
+  const A = x.split(" "), B = y.split(" ");
+  const pool = [...B];
+  let hit = 0;
+  for (const w of A) { const i = pool.indexOf(w); if (i >= 0) { hit++; pool.splice(i, 1); } }
+  const dice = (2 * hit) / (A.length + B.length);
+  const contain = hit / Math.min(A.length, B.length);
+  return Math.max(dice, contain * 0.85);
+}
+const artistSim = (a: string, m: TagMatch) => Math.max(sim(a, m.artist), sim(a, m.albumArtist) * 0.95, ...m.artist.split(/\s*(?:,|&| x | feat\.? | and )\s*/i).map((p) => sim(a, p) * 0.9));
+interface Cand { m: TagMatch; conf: number }
+function scoreCand(m: TagMatch, artist: string, title: string, duration: number, album: string): number {
+  const ts = sim(title, m.title);
+  if (ts < 0.5) return 0;
+  const as = artist ? artistSim(artist, m) : 0.6;
+  if (artist && as < 0.4) return 0;
+  let ds = 0.6;
+  if (duration > 0 && m.duration > 0) {
+    const d = Math.abs(duration - m.duration);
+    if (d > Math.max(8, duration * 0.04)) return 0;
+    ds = d <= 2 ? 1 : d <= 5 ? 0.85 : 0.6;
+  }
+  const albumBonus = album && sim(album, m.album) >= 0.6 ? 6 : 0;
+  const typePenalty = /live|compilation|soundtrack|remix|dj-mix/i.test(m.releaseType) ? 6 : 0;
+  return Math.max(0, Math.min(100, Math.round(100 * (0.45 * ts + 0.3 * as + 0.25 * ds)) + albumBonus - typePenalty));
+}
+
+interface Proposal { t: Track; cands: Cand[]; pick: number; patch: TagPatch; changes: [string, string, string][]; accept: boolean; note: string; fromName: boolean; group: string }
+interface AutoTagJob {
+  mode: "missing" | "overwrite"; onlyIncomplete: boolean; want: { tags: boolean; cover: boolean; lyrics: boolean; photo: boolean };
+  props: Proposal[]; busy: { done: number; total: number; what: string; phase: "find" | "apply" } | null; stop: boolean;
+}
+let job: AutoTagJob = { mode: "missing", onlyIncomplete: true, want: { tags: true, cover: true, lyrics: false, photo: false }, props: [], busy: null, stop: false };
+const jobSubs = new Set<() => void>();
+function setJob(p: Partial<AutoTagJob>) { job = { ...job, ...p }; jobSubs.forEach((f) => f()); }
+const useJob = () => useSyncExternalStore((l) => { jobSubs.add(l); return () => jobSubs.delete(l); }, () => job);
+
+function buildPatch(p: Proposal, mode: AutoTagJob["mode"]): Proposal {
+  const t = p.t;
+  const m = p.cands[p.pick]?.m ?? null;
+  const patch: TagPatch = {};
+  const changes: [string, string, string][] = [];
+  if (m) {
+    const prop: Record<string, string> = {
+      title: m.title, artist: m.artist, album: m.album, albumArtist: m.albumArtist,
+      year: m.year ? String(m.year) : "", trackNo: m.trackNo ? String(m.trackNo) : "", discNo: m.discNo ? String(m.discNo) : "", genre: m.genre,
+    };
+    for (const [k, label] of TAG_FIELDS) {
+      const nv = prop[k as string];
+      const cv = k === "title" && p.fromName ? "" : current(t, k);
+      if (!nv) continue;
+      if (mode === "missing" ? !cv : cv !== nv) { patch[k] = nv; changes.push([label, cv, nv]); }
+    }
+  } else if (p.fromName) {
+    const g = guessFromName(t);
+    if (g.title && g.title !== t.title) { patch.title = g.title; changes.push(["Title", t.title, g.title]); }
+    if (!t.artist && g.artist) { patch.artist = g.artist; changes.push(["Artist", "", g.artist]); }
+  }
+  const c = p.cands[p.pick];
+  const need = p.fromName ? 90 : 85;
+  return {
+    ...p, patch, changes,
+    accept: c ? c.conf >= need && changes.length > 0 : false,
+    note: c ? `${c.conf}% match · ${m!.releaseType || "release"}` : p.cands.length ? "no confident match" : "not found",
+  };
+}
+
+/** Make every track of one album agree on the same release (the one most of them matched). */
+function settleAlbums(props: Proposal[], mode: AutoTagJob["mode"]): Proposal[] {
+  const groups = new Map<string, number[]>();
+  props.forEach((p, i) => { if (!groups.has(p.group)) groups.set(p.group, []); groups.get(p.group)!.push(i); });
+  const out = [...props];
+  for (const idx of groups.values()) {
+    if (idx.length < 2) continue;
+    const votes = new Map<string, number>();
+    for (const i of idx) {
+      const best = out[i].cands[0]?.conf ?? 0;
+      const seen = new Set<string>();
+      for (const c of out[i].cands) {
+        if (c.conf < best - 15 || seen.has(c.m.releaseId)) continue;
+        seen.add(c.m.releaseId);
+        votes.set(c.m.releaseId, (votes.get(c.m.releaseId) ?? 0) + c.conf);
+      }
+    }
+    const top = [...votes.entries()].sort((a, b) => b[1] - a[1])[0];
+    if (!top) continue;
+    for (const i of idx) {
+      const k = out[i].cands.findIndex((c) => c.m.releaseId === top[0] && c.conf >= (out[i].cands[0]?.conf ?? 0) - 15);
+      if (k >= 0 && k !== out[i].pick) out[i] = buildPatch({ ...out[i], pick: k }, mode);
+    }
+  }
+  return out;
+}
+
+async function runFind(todo: Track[]) {
+  setJob({ stop: false, props: [] });
+  const out: Proposal[] = [];
+  for (let i = 0; i < todo.length && !job.stop; i++) {
+    const t = todo[i];
+    setJob({ busy: { done: i, total: todo.length, what: `${t.artist || "?"} — ${t.title || fileName(t.path)}`, phase: "find" } });
+    // untagged files: the scanner uses the file name as the title, so read "Artist - Title" from it
+    const stem = fileName(t.path).replace(/\.[^.]+$/, "");
+    const g = !t.title || !t.artist || t.title === stem ? guessFromName(t) : null;
+    const fromName = !!g && (!t.title || t.title === stem);
+    const artist = t.artist || g?.artist || "";
+    const title = fromName ? g!.title : t.title;
+    let matches: TagMatch[] = [];
+    try { matches = title ? await api.tagLookup(artist, title, t.album) : []; } catch { /* offline */ }
+    const cands = matches.map((m) => ({ m, conf: scoreCand(m, artist, title, t.duration, t.album) })).filter((c) => c.conf > 0).sort((a, b) => b.conf - a.conf);
+    const group = t.album ? `${(t.albumArtist || t.artist).toLowerCase()}|${t.album.toLowerCase()}` : `dir|${folderOf(t.path).toLowerCase()}`;
+    out.push(buildPatch({ t, cands, pick: 0, patch: {}, changes: [], accept: false, note: "", fromName, group }, job.mode));
+    setJob({ props: [...out] });
+  }
+  setJob({ props: settleAlbums(out, job.mode), busy: null });
+}
+
+async function runApply() {
+  setJob({ stop: false });
+  const { want, mode } = job;
+  const chosen = job.props.filter((p) => p.accept);
+  const covers = new Map<string, string | null>();
+  const photos = new Set<string>();
+  let tagged = 0, art = 0, lyr = 0, pics = 0;
+  for (let i = 0; i < chosen.length && !job.stop; i++) {
+    const p = chosen[i];
+    const t = p.t;
+    const m = p.cands[p.pick]?.m;
+    setJob({ busy: { done: i, total: chosen.length, what: t.title || fileName(t.path), phase: "apply" } });
+    try {
+      if (want.tags && Object.keys(p.patch).length && !isVirtual(t)) { await api.writeTags([t.path], p.patch); tagged++; }
+      if (want.cover && m && (!t.hasCover || mode === "overwrite") && !isVirtual(t)) {
+        const k = m.releaseId;
+        if (!covers.has(k)) covers.set(k, await api.coverLookup(k, m.albumArtist || m.artist, m.album).catch(() => null));
+        const c = covers.get(k);
+        if (c) { await api.setCoverData([t.path], c); art++; }
+      }
+      if (want.lyrics && !isVirtual(t)) {
+        const has = await api.getLyrics(t.path).catch(() => null);
+        if (!has) {
+          const title = p.patch.title ?? t.title, artist = p.patch.artist ?? t.artist;
+          const c = await searchLrclib({ key: t.path, title, artist, album: p.patch.album ?? t.album, duration: t.duration, path: t.path, source: "local" }).catch(() => []);
+          // only lyrics whose length matches the song
+          const fit = c.filter((x) => !t.duration || !x.duration || Math.abs(x.duration - t.duration) <= 4);
+          const best = fit.find((x) => x.synced && x.lrc) ?? fit.find((x) => x.lrc);
+          if (best) { await api.saveLyrics(t.path, best.lrc); lyr++; }
+        }
+      }
+      if (want.photo) {
+        const artist = p.patch.albumArtist ?? (t.albumArtist || p.patch.artist || t.artist);
+        const dir = folderOf(t.path);
+        const dest = `${dir}\\artist.jpg`;
+        if (artist && !photos.has(dir)) {
+          photos.add(dir);
+          const [exists] = await api.fsExists([dest]);
+          if (!exists) {
+            const bio = await api.artistBio(artist).catch(() => null);
+            if (bio?.image) { await api.saveDataFile(dest, bio.image); pics++; }
+          }
+        }
+      }
+    } catch (e) {
+      toast(`${fileName(t.path)}: ${e}`);
+    }
+  }
+  setJob({ busy: null, props: [] });
+  toast(`Auto-tag finished: tags on ${tagged} files · ${art} covers · ${lyr} lyrics · ${pics} artist photos`);
+}
+
+/** Background work from Library Tools, for the activity pill shown on other pages. */
+export function useToolActivity(): { label: string; pct: number } | null {
+  const j = useJob();
+  const c = useConvert();
+  if (j.busy) return { label: `${j.busy.phase === "find" ? "Auto-tag: finding" : "Auto-tag: writing"} ${j.busy.done}/${j.busy.total}`, pct: j.busy.done / Math.max(1, j.busy.total) };
+  if (c && !c.finished) return { label: `Converting ${c.done}/${c.total}`, pct: c.done / Math.max(1, c.total) };
+  return null;
+}
+
 function AutoTag({ tracks }: { tracks: Track[] }) {
-  const [mode, setMode] = useState<"missing" | "overwrite">("missing");
-  const [onlyIncomplete, setOnlyIncomplete] = useState(true);
-  const [want, setWant] = useState({ tags: true, cover: true, lyrics: false, photo: false });
-  const [props, setProps] = useState<Proposal[]>([]);
-  const [busy, setBusy] = useState<{ done: number; total: number; what: string } | null>(null);
-  const stop = useRef(false);
+  const j = useJob();
+  const { mode, onlyIncomplete, want, props, busy } = j;
   const todo = useMemo(() => tracks.filter((t) => !onlyIncomplete || incomplete(t)), [tracks, onlyIncomplete]);
-
-  const find = async () => {
-    stop.current = false;
-    const out: Proposal[] = [];
-    const releaseFor = new Map<string, string>();
-    setProps([]);
-    for (let i = 0; i < todo.length && !stop.current; i++) {
-      const t = todo[i];
-      setBusy({ done: i, total: todo.length, what: `${t.artist || "?"} — ${t.title || fileName(t.path)}` });
-      // untagged files: the scanner uses the file name as the title, so read "Artist - Title" from it
-      const stem = fileName(t.path).replace(/\.[^.]+$/, "");
-      const g = !t.title || !t.artist || t.title === stem ? guessFromName(t) : null;
-      const fromName = !!g && (!t.title || t.title === stem);
-      const artist = t.artist || g?.artist || "";
-      const title = fromName ? g!.title : t.title;
-      let matches: TagMatch[] = [];
-      try { matches = title ? await api.tagLookup(artist, title, t.album) : []; } catch { /* offline */ }
-      const albumKey = `${(t.albumArtist || t.artist).toLowerCase()}|${t.album.toLowerCase()}`;
-      const close = matches.filter((m) => !t.duration || !m.duration || Math.abs(m.duration - t.duration) < 12);
-      const pool = close.length ? close : matches;
-      const pref = releaseFor.get(albumKey);
-      const m = (pref ? pool.find((x) => x.releaseId === pref) : undefined)
-        ?? (t.album ? pool.find((x) => x.album.toLowerCase() === t.album.toLowerCase()) : undefined)
-        ?? pool[0] ?? null;
-      if (m && t.album && !pref) releaseFor.set(albumKey, m.releaseId);
-      const patch: TagPatch = {};
-      const changes: [string, string, string][] = [];
-      if (m) {
-        const prop: Record<string, string> = {
-          title: m.title, artist: m.artist, album: m.album, albumArtist: m.albumArtist,
-          year: m.year ? String(m.year) : "", trackNo: m.trackNo ? String(m.trackNo) : "", discNo: m.discNo ? String(m.discNo) : "", genre: m.genre,
-        };
-        for (const [k, label] of TAG_FIELDS) {
-          const nv = prop[k as string];
-          const cv = k === "title" && fromName ? "" : current(t, k);
-          if (!nv) continue;
-          if (mode === "missing" ? !cv : cv !== nv) { patch[k] = nv; changes.push([label, cv, nv]); }
-        }
-      } else if (g && (g.title !== t.title || (!t.artist && g.artist))) {
-        // nothing online: at least use the file name
-        if (fromName && g.title && g.title !== t.title) { patch.title = g.title; changes.push(["Title", t.title, g.title]); }
-        if (!t.artist && g.artist) { patch.artist = g.artist; changes.push(["Artist", "", g.artist]); }
-      }
-      const extras = [want.cover && (!t.hasCover || mode === "overwrite") && m ? "cover" : "", want.lyrics ? "lyrics" : "", want.photo ? "artist photo" : ""].filter(Boolean);
-      out.push({
-        t, match: m, patch, changes, accept: !!m && (m.score >= 80 || changes.length > 0) || (!m && changes.length > 0),
-        note: m ? `${m.score}% · ${m.releaseType || "release"}${extras.length ? " · + " + extras.join(", ") : ""}` : matches.length ? "no close match" : "not found",
-      });
-      setProps([...out]);
-    }
-    setBusy(null);
-  };
-
-  const apply = async () => {
-    stop.current = false;
-    const chosen = props.filter((p) => p.accept);
-    const covers = new Map<string, string | null>();
-    const photos = new Set<string>();
-    let tagged = 0, art = 0, lyr = 0, pics = 0;
-    for (let i = 0; i < chosen.length && !stop.current; i++) {
-      const p = chosen[i];
-      const t = p.t;
-      setBusy({ done: i, total: chosen.length, what: t.title || fileName(t.path) });
-      try {
-        if (want.tags && Object.keys(p.patch).length && !isVirtual(t)) { await api.writeTags([t.path], p.patch); tagged++; }
-        if (want.cover && p.match && (!t.hasCover || mode === "overwrite") && !isVirtual(t)) {
-          const k = p.match.releaseId;
-          if (!covers.has(k)) covers.set(k, await api.coverLookup(k, p.match.albumArtist || p.match.artist, p.match.album).catch(() => null));
-          const c = covers.get(k);
-          if (c) { await api.setCoverData([t.path], c); art++; }
-        }
-        if (want.lyrics && !isVirtual(t)) {
-          const has = await api.getLyrics(t.path).catch(() => null);
-          if (!has) {
-            const title = p.patch.title ?? t.title, artist = p.patch.artist ?? t.artist;
-            const c = await searchLrclib({ key: t.path, title, artist, album: p.patch.album ?? t.album, duration: t.duration, path: t.path, source: "local" }).catch(() => []);
-            const best = c.find((x) => x.synced && x.lrc) ?? c.find((x) => x.lrc);
-            if (best) { await api.saveLyrics(t.path, best.lrc); lyr++; }
-          }
-        }
-        if (want.photo) {
-          const artist = p.patch.albumArtist ?? (t.albumArtist || p.patch.artist || t.artist);
-          const dir = folderOf(t.path);
-          const dest = `${dir}\\artist.jpg`;
-          if (artist && !photos.has(dir)) {
-            photos.add(dir);
-            const [exists] = await api.fsExists([dest]);
-            if (!exists) {
-              const bio = await api.artistBio(artist).catch(() => null);
-              if (bio?.image) { await api.saveDataFile(dest, bio.image); pics++; }
-            }
-          }
-        }
-      } catch (e) {
-        toast(`${fileName(t.path)}: ${e}`);
-      }
-    }
-    setBusy(null);
-    setProps([]);
-    toast(`Updated tags on ${tagged} files · ${art} covers · ${lyr} lyrics · ${pics} artist photos`);
-  };
-
+  const setProps = (p: Proposal[]) => setJob({ props: p });
+  const accepted = props.filter((p) => p.accept).length;
   return (
     <>
-      <Panel title="Auto-tag from MusicBrainz" actions={busy ? <button className="btn danger" onClick={() => { stop.current = true; }}>Stop</button> : <>
-        <button className="btn primary" onClick={find} disabled={!todo.length}><Icon name="search" size={14} /> Find tags for {todo.length} tracks</button>
-        {props.some((p) => p.accept) && <button className="btn primary" onClick={apply}><Icon name="check" size={14} /> Apply {props.filter((p) => p.accept).length}</button>}
+      <Panel title="Auto-tag from MusicBrainz" actions={busy ? <button className="btn danger" onClick={() => setJob({ stop: true })}>Stop</button> : <>
+        <button className="btn primary" onClick={() => runFind(todo)} disabled={!todo.length}><Icon name="search" size={14} /> Find tags for {todo.length} tracks</button>
+        {accepted > 0 && <button className="btn primary" onClick={runApply}><Icon name="check" size={14} /> Apply {accepted}</button>}
       </>}>
         <div className="tool-opts">
-          <Segmented value={mode} onChange={setMode} options={[{ value: "missing", label: "Fill missing only" }, { value: "overwrite", label: "Correct everything" }]} />
-          <Toggle on={onlyIncomplete} onChange={setOnlyIncomplete} label="Only tracks with missing info" />
+          <Segmented value={mode} onChange={(v) => setJob({ mode: v, props: props.map((p) => buildPatch(p, v)) })} options={[{ value: "missing", label: "Fill missing only" }, { value: "overwrite", label: "Correct everything" }]} />
+          <Toggle on={onlyIncomplete} onChange={(v) => setJob({ onlyIncomplete: v })} label="Only tracks with missing info" />
         </div>
         <div className="tool-opts">
-          <Toggle on={want.tags} onChange={(v) => setWant({ ...want, tags: v })} label="Tags" />
-          <Toggle on={want.cover} onChange={(v) => setWant({ ...want, cover: v })} label="Album art" />
-          <Toggle on={want.lyrics} onChange={(v) => setWant({ ...want, lyrics: v })} label="Lyrics (.lrc from LRCLIB)" />
-          <Toggle on={want.photo} onChange={(v) => setWant({ ...want, photo: v })} label="Artist photo (artist.jpg)" />
+          <Toggle on={want.tags} onChange={(v) => setJob({ want: { ...want, tags: v } })} label="Tags" />
+          <Toggle on={want.cover} onChange={(v) => setJob({ want: { ...want, cover: v } })} label="Album art" />
+          <Toggle on={want.lyrics} onChange={(v) => setJob({ want: { ...want, lyrics: v } })} label="Lyrics (.lrc from LRCLIB)" />
+          <Toggle on={want.photo} onChange={(v) => setJob({ want: { ...want, photo: v } })} label="Artist photo (artist.jpg)" />
         </div>
-        <p className="muted small">Looks up each song on MusicBrainz (about one per second, so large libraries take a while). Nothing is written until you press Apply. Tracks inside CUE / ISO images can't be retagged.</p>
+        <p className="muted small">Each song is checked against MusicBrainz by title, artist and length (about one per second), and tracks of the same album are kept on the same release. Only confident matches (85%+) are ticked; pick another release from the list if one is wrong. It keeps running while you use other pages. Nothing is written until you press Apply.</p>
         {busy && <Progress done={busy.done} total={busy.total} label={busy.what} />}
       </Panel>
       {props.length > 0 && (
-        <Panel title={`Results · ${props.filter((p) => p.match).length}/${props.length} matched`} actions={<>
-          <button className="btn small" onClick={() => setProps(props.map((p) => ({ ...p, accept: true })))}>All</button>
+        <Panel title={`Results · ${props.filter((p) => p.cands.length).length}/${props.length} matched · ${accepted} ticked`} actions={<>
+          <button className="btn small" onClick={() => setProps(props.map((p) => ({ ...p, accept: p.changes.length > 0 })))}>All</button>
           <button className="btn small" onClick={() => setProps(props.map((p) => ({ ...p, accept: false })))}>None</button>
+          <button className="btn small" onClick={() => setProps(props.map((p) => ({ ...p, accept: (p.cands[p.pick]?.conf ?? 0) >= 85 && p.changes.length > 0 })))}>Confident only</button>
         </>}>
           <div className="tool-list">
             {props.map((p, i) => (
-              <div key={p.t.id} className={`tl-row ${p.match ? "" : "dim"}`}>
+              <div key={p.t.id} className={`tl-row ${p.cands.length ? "" : "dim"}`}>
                 <input type="checkbox" checked={p.accept} onChange={(e) => setProps(props.map((x, k) => (k === i ? { ...x, accept: e.target.checked } : x)))} />
                 <div className="tl-main">
-                  <div className="tl-title">{p.t.artist || "?"} — {p.t.title || fileName(p.t.path)} <span className="muted small">{p.note}</span></div>
+                  <div className="tl-title">{p.t.artist || "?"} — {p.t.title || fileName(p.t.path)} <span className={`muted small ${(p.cands[p.pick]?.conf ?? 0) >= 85 ? "" : "warn-text"}`}>{p.note}</span></div>
+                  {p.cands.length > 1 && (
+                    <select className="btn small tl-pick" value={p.pick} onChange={(e) => setProps(props.map((x, k) => (k === i ? buildPatch({ ...x, pick: +e.target.value }, mode) : x)))}>
+                      {p.cands.map((c, k) => <option key={k} value={k}>{c.m.album || "(no album)"} · {c.m.year ?? "—"} · {c.m.releaseType || "release"} · {c.m.artist} · {c.conf}%</option>)}
+                    </select>
+                  )}
                   <div className="tl-changes">
                     {p.changes.length ? p.changes.map(([f, a, b]) => <span key={f}><b>{f}</b> {a ? <s>{a}</s> : <i className="muted">empty</i>} → {b}</span>) : <span className="muted">no tag changes</span>}
                   </div>
@@ -253,6 +338,28 @@ function AutoTag({ tracks }: { tracks: Track[] }) {
       )}
     </>
   );
+}
+
+// ---- conversions run in the background too
+let convProg: ConvertProgress | null = null;
+let convImport = false;
+const convSubs = new Set<() => void>();
+let convListening = false;
+function listenConvert() {
+  if (convListening) return;
+  convListening = true;
+  listen<ConvertProgress>("convert-progress", (e) => {
+    convProg = e.payload;
+    convSubs.forEach((f) => f());
+    if (e.payload.finished) {
+      toast(`Converted ${e.payload.ok} · skipped ${e.payload.skipped} · failed ${e.payload.failed}`);
+      if (convImport && e.payload.outputs.length) api.importPaths(e.payload.outputs).catch(() => {});
+    }
+  });
+}
+function useConvert() {
+  listenConvert();
+  return useSyncExternalStore((l) => { convSubs.add(l); return () => convSubs.delete(l); }, () => convProg);
 }
 
 function Progress({ done, total, label }: { done: number; total: number; label?: string }) {
@@ -540,23 +647,12 @@ function Converter({ tracks, title, defaultPattern, note }: { tracks: Track[]; t
   const [where, setWhere] = useState<"next" | "folder">("next");
   const [folder, setFolder] = useState("");
   const [pattern, setPattern] = useState(defaultPattern ?? "{albumartist}\\{album}\\{track:2} {title}");
-  const [importOut, setImportOut] = useState(false);
-  const [prog, setProg] = useState<ConvertProgress | null>(null);
+  const [importOut, setImportOutRaw] = useState(convImport);
+  const setImportOut = (v: boolean) => { convImport = v; setImportOutRaw(v); };
+  const prog = useConvert();
   const [ff, setFf] = useState<string | null | undefined>(undefined);
   useEffect(() => { api.ffmpegStatus().then(setFf).catch(() => setFf(null)); }, []);
   const fmt = FORMATS.find((f) => f.id === opts.format)!;
-  const importRef = useRef(importOut);
-  importRef.current = importOut;
-  useEffect(() => {
-    const un = listen<ConvertProgress>("convert-progress", (e) => {
-      setProg(e.payload);
-      if (e.payload.finished) {
-        toast(`Converted ${e.payload.ok} · skipped ${e.payload.skipped} · failed ${e.payload.failed}`);
-        if (importRef.current && e.payload.outputs.length) api.importPaths(e.payload.outputs).catch(() => {});
-      }
-    });
-    return () => { un.then((f) => f()); };
-  }, []);
   const jobs = useMemo(() => tracks.map((t) => {
     const base = fileName(t.path).replace(/\.[^.]+$/, "");
     let dest: string;
@@ -574,7 +670,7 @@ function Converter({ tracks, title, defaultPattern, note }: { tracks: Track[]; t
   return (
     <Panel title={title} actions={running
       ? <button className="btn danger" onClick={() => api.convertStop()}>Stop</button>
-      : <button className="btn primary" disabled={!jobs.length || (where === "folder" && !folder)} onClick={() => { setProg(null); api.convertFiles(jobs, opts); }}>Convert {jobs.length} tracks</button>}>
+      : <button className="btn primary" disabled={!jobs.length || (where === "folder" && !folder)} onClick={() => { convProg = null; convSubs.forEach((f) => f()); api.convertFiles(jobs, opts); }}>Convert {jobs.length} tracks</button>}>
       {ff === null && opts.format !== "wav" && <p className="warn-text">FFmpeg wasn't found. WAV works without it; for other formats install FFmpeg (Settings → Playback engine shows where DriftKord looks).</p>}
       {note && <p className="muted small">{note}</p>}
       <div className="tool-opts">

@@ -138,15 +138,17 @@ pub struct Service {
     home: &'static str,
     /// sites the view may navigate to (the service itself plus its sign-in providers)
     hosts: &'static [&'static str],
+    /// plain (non-DRM) audio: can be routed through DriftKord's engine
+    routable: bool,
 }
 
 const SIGN_IN: [&str; 6] = ["google.com", "gstatic.com", "facebook.com", "apple.com", "appleid.apple.com", "recaptcha.net"];
 
 pub static SERVICES: &[Service] = &[
-    Service { id: "youtube", label: EMBED, home: HOME, hosts: &["youtube.com", "google.com", "gstatic.com", "youtu.be"] },
-    Service { id: "spotify", label: "stream-spotify", home: "https://open.spotify.com/", hosts: &["spotify.com", "scdn.co", "spotifycdn.com", "spotify.link"] },
-    Service { id: "apple", label: "stream-apple", home: "https://music.apple.com/", hosts: &["apple.com", "icloud.com", "mzstatic.com", "itunes.com"] },
-    Service { id: "tidal", label: "stream-tidal", home: "https://listen.tidal.com/", hosts: &["tidal.com", "tidalhifi.com"] },
+    Service { id: "youtube", label: EMBED, home: HOME, hosts: &["youtube.com", "google.com", "gstatic.com", "youtu.be"], routable: true },
+    Service { id: "spotify", label: "stream-spotify", home: "https://open.spotify.com/", hosts: &["spotify.com", "scdn.co", "spotifycdn.com", "spotify.link"], routable: false },
+    Service { id: "apple", label: "stream-apple", home: "https://music.apple.com/", hosts: &["apple.com", "icloud.com", "mzstatic.com", "itunes.com"], routable: false },
+    Service { id: "tidal", label: "stream-tidal", home: "https://listen.tidal.com/", hosts: &["tidal.com", "tidalhifi.com"], routable: false },
     Service {
         id: "amazon",
         label: "stream-amazon",
@@ -156,7 +158,9 @@ pub static SERVICES: &[Service] = &[
             "amazon.co.jp", "amazon.com.au", "amazon.com.br", "amazon.com.mx", "amazonmusic.com", "media-amazon.com",
             "ssl-images-amazon.com", "amazon.dev",
         ],
+        routable: false,
     },
+    Service { id: "vivaldi", label: "stream-vivaldi", home: "https://radio.vivaldi.net/app/browse", hosts: &["radio.vivaldi.net", "vivaldi.net"], routable: true },
 ];
 
 fn service(id: &str) -> Result<&'static Service, String> {
@@ -380,19 +384,7 @@ fn install_interceptor(app: AppHandle, w: &tauri::Webview, svc: &'static Service
                 }
                 let msg = take_pwstr(msg);
                 // captured audio for the engine (sent ~12 times a second)
-                if let Some(b64) = msg.strip_prefix("WAPCM:") {
-                    use base64::Engine as _;
-                    let stream = STREAM.lock().clone();
-                    if let (Some(s), Ok(bytes)) = (stream, base64::engine::general_purpose::STANDARD.decode(b64)) {
-                        let samples: Vec<f32> = bytes.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
-                        s.push(&samples);
-                    }
-                    return Ok(());
-                }
-                if msg == "WAPCMFLUSH" {
-                    if let Some(s) = STREAM.lock().clone() {
-                        s.flush();
-                    }
+                if handle_pcm(&msg) {
                     return Ok(());
                 }
                 if let Some(json) = msg.strip_prefix("WAYT:") {
@@ -403,6 +395,46 @@ fn install_interceptor(app: AppHandle, w: &tauri::Webview, svc: &'static Service
             &mut token2,
         );
     });
+}
+
+/// Captured PCM from a routed page (`WAPCM:` base64 16-bit stereo, or `WAPCMFLUSH`). True if handled.
+fn handle_pcm(msg: &str) -> bool {
+    if let Some(b64) = msg.strip_prefix("WAPCM:") {
+        use base64::Engine as _;
+        let stream = STREAM.lock().clone();
+        if let (Some(s), Ok(bytes)) = (stream, base64::engine::general_purpose::STANDARD.decode(b64)) {
+            let samples: Vec<f32> = bytes.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+            s.push(&samples);
+        }
+        return true;
+    }
+    if msg == "WAPCMFLUSH" {
+        if let Some(s) = STREAM.lock().clone() {
+            s.flush();
+        }
+        return true;
+    }
+    false
+}
+
+/// The service whose audio is currently routed into the engine, if any.
+static ROUTED: parking_lot::Mutex<Option<&'static str>> = parking_lot::Mutex::new(None);
+
+/// Route a service's audio through the engine (or stop). Routing moves off any other service first.
+pub fn set_route(app: &AppHandle, id: &str, on: bool) -> Result<(), String> {
+    let svc = service(id)?;
+    let want = on && svc.routable;
+    let prev = std::mem::replace(&mut *ROUTED.lock(), if want { Some(svc.id) } else { None });
+    if let Some(p) = prev {
+        if !(want && p == svc.id) {
+            let _ = control_in(app, Some(p), "route", Some(0.0));
+        }
+    }
+    if want {
+        control_in(app, Some(svc.id), "route", Some(1.0))
+    } else {
+        Ok(())
+    }
 }
 
 /// Re-emit a page's now-playing report to the main UI as `yt-state`, tagged with its service.
@@ -420,12 +452,46 @@ fn forward_state(app: &AppHandle, id: &str, json: &str) {
 /// Spotify / Apple Music / TIDAL / Amazon Music: inject the now-playing + remote-control bridge
 /// and listen to what it reports. No request interception: these pages are left as they are.
 fn install_bridge(app: AppHandle, w: &tauri::Webview, svc: &'static Service) {
-    let script = format!("window.__DK_SERVICE={:?};\n{}", svc.id, STREAM_INJECT);
+    let script = format!("window.__DK_SERVICE={:?};window.__DK_ROUTABLE={};\n{}", svc.id, svc.routable, STREAM_INJECT);
     let id = svc.id;
+    let routable = svc.routable;
+    let origin = svc.home.split('/').take(3).collect::<Vec<_>>().join("/");
     let _ = w.with_webview(move |pv| unsafe {
         use webview2_com::{take_pwstr, AddScriptToExecuteOnDocumentCreatedCompletedHandler, ExecuteScriptCompletedHandler, NavigationCompletedEventHandler, WebMessageReceivedEventHandler};
         use windows::core::{HSTRING, PWSTR};
         let Ok(core) = pv.controller().CoreWebView2() else { return };
+        if routable {
+            // serve the capture worklet from the service's own origin so its CSP allows it
+            use webview2_com::Microsoft::Web::WebView2::Win32::*;
+            use webview2_com::WebResourceRequestedEventHandler;
+            let env = pv.environment();
+            let filter = format!("{origin}{WORKLET_PATH}");
+            let _ = core.AddWebResourceRequestedFilter(&HSTRING::from(filter.as_str()), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+            let mut wtoken = 0i64;
+            let _ = core.add_WebResourceRequested(
+                &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let req = args.Request()?;
+                    let mut uri = PWSTR::null();
+                    req.Uri(&mut uri)?;
+                    let uri = take_pwstr(uri);
+                    if uri.contains(WORKLET_PATH) {
+                        use windows::Win32::UI::Shell::SHCreateMemStream;
+                        if let Some(stream) = SHCreateMemStream(Some(CAPTURE_WORKLET.as_bytes())) {
+                            let resp = env.CreateWebResourceResponse(
+                                &stream,
+                                200,
+                                &HSTRING::from("OK"),
+                                &HSTRING::from("Content-Type: application/javascript\r\nCache-Control: no-store"),
+                            )?;
+                            args.SetResponse(&resp)?;
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut wtoken,
+            );
+        }
         let _ = core.AddScriptToExecuteOnDocumentCreated(
             &HSTRING::from(script.as_str()),
             &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(()))),
@@ -449,6 +515,9 @@ fn install_bridge(app: AppHandle, w: &tauri::Webview, svc: &'static Service) {
                     return Ok(());
                 }
                 let msg = take_pwstr(msg);
+                if routable && handle_pcm(&msg) {
+                    return Ok(());
+                }
                 if let Some(json) = msg.strip_prefix("WAYT:") {
                     forward_state(&app, id, json);
                 }
@@ -465,7 +534,7 @@ pub fn control_in(app: &AppHandle, id: Option<&str>, cmd: &str, arg: Option<f64>
         Some(i) => service(i)?,
         None => service(*ACTIVE.lock())?,
     };
-    if svc.id != "youtube" && cmd == "route" {
+    if !svc.routable && cmd == "route" {
         return Ok(()); // DRM-protected services can't be routed
     }
     let w = app.get_webview(svc.label).ok_or_else(|| format!("{} is not loaded yet", svc.id))?;

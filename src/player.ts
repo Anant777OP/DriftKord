@@ -2,7 +2,7 @@
 // (embedded window) in one queue, plus the Harmonic Auto-DJ, SMTC sync, lyrics/cover loading,
 // launch-argument / drag-drop handling and the focus HUD switch.
 import { emit, listen } from "@tauri-apps/api/event";
-import { itemService, serviceById } from "./streaming";
+import { isRoutable, itemService, routedSvc, serviceById } from "./streaming";
 import { initSoundscapes } from "./scapeCtl";
 import { cleanSongTitle, refetchLyrics } from "./lyrics";
 export { cleanSongTitle };
@@ -314,7 +314,7 @@ export async function seek(secs: number) {
 export async function setVolume(v: number) {
   setState((s) => ({ dsp: { ...s.dsp, volume: v } }));
   // when YouTube is routed through the engine, the engine's volume applies and YouTube stays at 100%
-  if (getState().ytActive && !(getState().ytRouteEngine && activeSvc() === "youtube")) svcControl("volume", v).catch(() => {});
+  if (getState().ytActive && !routedSvc(getState())) svcControl("volume", v).catch(() => {});
   return api.setVolume(v);
 }
 
@@ -595,15 +595,17 @@ export async function initPlayer() {
   // visualizers follow YouTube audio via process loopback while the YouTube source is active
   // YouTube audio: routed through the engine (full DSP) or, if routing is off, only observed via
   // process loopback for the visualizers.
-  let lastYt = false, lastRoute = false;
+  let lastYt = false, lastRoute: string | null = null;
   subscribe(() => {
     const s = getState();
-    // Spotify / Apple Music / TIDAL / Amazon Music are DRM-protected: never routed, loopback only
-    const route = s.ytActive && s.ytRouteEngine && itemService(s.queue[s.queueIndex]) === "youtube";
+    // Spotify / Apple Music / TIDAL / Amazon Music are DRM-protected: never routed, loopback only.
+    // YouTube Music and Vivaldi Radio (when the station allows it) go through the engine.
+    const route = routedSvc(s);
     if (s.ytActive === lastYt && route === lastRoute) return;
+    const prev = lastRoute;
     lastYt = s.ytActive;
     lastRoute = route;
-    api.ytRoute(route).catch(() => {});
+    api.ytRoute(!!route, route ?? prev ?? "youtube").catch(() => {});
     api.setLoopback(s.ytActive && !route).catch(() => {});
   });
 
@@ -662,9 +664,9 @@ export async function initPlayer() {
     if (svc !== curSvc) return;
     setState({ yt: y });
     // self-heal: the page may have (re)loaded after routing was decided
-    if (svc === "youtube" && y.kind === "state" && y.routed !== undefined && y.routed !== s.ytRouteEngine) api.ytControl("route", s.ytRouteEngine ? 1 : 0, "youtube").catch(() => {});
+    if (isRoutable(svc) && y.kind === "state" && y.routed !== undefined && y.routed !== (routedSvc(s) === svc)) api.ytControl("route", routedSvc(s) === svc ? 1 : 0, svc).catch(() => {});
     // routed: keep the engine's stream in step with YouTube's own play/pause (frees the device when paused)
-    if (svc === "youtube" && s.ytRouteEngine && (y.kind === "pause" || y.kind === "play")) api.pause(y.kind === "pause").catch(() => {});
+    if (routedSvc(s) === svc && (y.kind === "pause" || y.kind === "play")) api.pause(y.kind === "pause").catch(() => {});
     live.position = y.position;
     live.positionAt = performance.now();
     live.playing = !y.paused;
@@ -753,7 +755,7 @@ export async function initPlayer() {
   // Minimised / hidden: ask the engine for only a few visual frames per second.
   const syncFps = () => {
     const f = getState().focus;
-    api.setFrameRate(document.hidden ? 4 : f.game || f.call ? 10 : 60).catch(() => {});
+    api.setFrameRate(getState().lite ? 1 : document.hidden ? 4 : f.game || f.call ? 10 : 60).catch(() => {});
   };
   document.addEventListener("visibilitychange", syncFps);
 

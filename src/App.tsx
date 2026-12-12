@@ -28,6 +28,10 @@ import { LyricsEmpty, LyricsStatusChip } from "./features/LyricsTools";
 import { getSyncedLyricsNow, initPlayer, next, playIndex, prev, seek, setLyricOffset, setVolume, toggleHud, togglePlay } from "./player";
 import { itemService, serviceById } from "./streaming";
 import { getState, live, livePosition, setState, useStore, ViewId } from "./store";
+import { SoundBar } from "./features/SoundBar";
+import { LiquidCanvas } from "./liquid";
+import { ContextMenuHost } from "./controls";
+import { ActivityPill, initLite, initUpdates, LitePlayer, setLite, UpdateDialog } from "./features/AppExtras";
 import { applyTheme, registerCustomTheme, themeById } from "./themes";
 import { isSynced, Particles, Visualizer } from "./visualizers";
 
@@ -50,10 +54,10 @@ function View({ id }: { id: ViewId }) {
     case "queue": return <Queue />;
     case "playlists": return <Playlists />;
     case "youtube": return <Streaming />;
-    case "eq": return <Eq />;
-    case "timemachine": return <TimeMachine />;
-    case "stems": return <Stems />;
-    case "soundstage": return <Soundstage />;
+    case "eq": return <><SoundBar /><Eq /></>;
+    case "timemachine": return <><SoundBar /><TimeMachine /></>;
+    case "stems": return <><SoundBar /><Stems /></>;
+    case "soundstage": return <><SoundBar /><Soundstage /></>;
     case "soundscapes": return <Soundscapes />;
     case "moodmap": return <MoodMap />;
     case "autodj": return <AutoDj />;
@@ -730,7 +734,13 @@ export default function App() {
     initPlayer().then(() => { initIntegrations(); initLyrics(); initMods(); initVideo(); });
     initAdaptive();
     loadPrefs();
+    initLite();
+    initUpdates();
+    const key = (e: KeyboardEvent) => { if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "l") { e.preventDefault(); setLite(!getState().lite); } };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
   }, []);
+  const lite = useStore((s) => s.lite);
   const navMode = usePrefs((p) => p.layout.nav);
   const aside = usePrefs((p) => p.layout.aside);
   const asideW = usePrefs((p) => p.layout.asideWidth);
@@ -746,9 +756,16 @@ export default function App() {
     wake();
     return () => { window.removeEventListener("pointermove", wake); clearTimeout(t); };
   }, [theme.layout]);
+  if (lite) return (
+    <div className="app lite-app">
+      <LitePlayer />
+      <Toast />
+    </div>
+  );
   return (
     <div className={`app ${idle ? "idle" : ""} view-${view} nav-${navMode} ${compact ? "compact-rows" : ""}`}>
       <div className="surface" aria-hidden />
+      {theme.particles.startsWith("liquid") && <LiquidCanvas className="liquid-bg" cycle={theme.particles === "liquid-cycle"} brightness={1} fps={30} scale={0.45} />}
       {theme.layout === "cinema" && view !== "nowplaying" && (
         <div className="cinema-bg"><Visualizer viz={viz} cover={cover} fps={30} /></div>
       )}
@@ -773,6 +790,9 @@ export default function App() {
       <CinemaMode />
       <FullPlayer />
       <Toast />
+      <ContextMenuHost />
+      <UpdateDialog />
+      <ActivityPill />
       <Keyboard />
       <ResizeHandles />
     </div>

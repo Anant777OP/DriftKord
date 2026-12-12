@@ -10,7 +10,7 @@
 //  * in sync: the lyric clock compensates for audio buffered between the player and your speakers
 import { api, QueueItem } from "./api";
 import { getState, live, LyricLine, setState, subscribe } from "./store";
-import { itemService } from "./streaming";
+import { itemService, routedSvc } from "./streaming";
 import { isSynced, parseLrc } from "./visualizers";
 
 export type LyricsStatus = "idle" | "searching" | "synced" | "plain" | "none" | "offline" | "instrumental";
@@ -341,7 +341,7 @@ export function initLyrics() {
   window.setInterval(async () => {
     const s = getState();
     const item = s.queue[s.queueIndex];
-    if (s.ytActive && s.ytRouteEngine && item && itemService(item) === "youtube") {
+    if (item && routedSvc(s)) {
       try {
         const [, bufferedMs] = await api.ytStreamStats();
         live.lyricLatency = Math.max(0, Math.min(1.5, bufferedMs / 1000 + 0.02));

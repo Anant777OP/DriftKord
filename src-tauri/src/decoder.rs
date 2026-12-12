@@ -610,6 +610,9 @@ pub static STREAM_UNDERRUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::A
 /// Fixed rate the page's AudioContext runs at (Chromium resamples YouTube's audio to it).
 pub const STREAM_RATE: u32 = 48_000;
 
+/// Name shown in the signal path for the routed stream ("YouTube Music", "Vivaldi Radio").
+pub static STREAM_LABEL: parking_lot::Mutex<String> = parking_lot::Mutex::new(String::new());
+
 /// Shared buffer between the WebView message handler (producer) and the engine (consumer).
 pub struct StreamBuf {
     pub buf: parking_lot::Mutex<std::collections::VecDeque<f32>>,
@@ -658,7 +661,7 @@ impl StreamSource {
         Self {
             stream,
             info: StreamInfo {
-                codec: "YouTube Music".into(),
+                codec: STREAM_LABEL.lock().clone(),
                 sample_rate: STREAM_RATE,
                 bits: 0,
                 channels: 2,

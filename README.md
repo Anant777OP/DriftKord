@@ -7,7 +7,7 @@
 <p align="center">
   <b>A bit-perfect, deeply customisable music player for Windows 11.</b><br>
   Local hi-res files, Dolby Atmos, DSD and your streaming services in one place, with a studio-grade EQ,
-  synced lyrics, music videos and 57 complete themes.
+  synced lyrics, music videos and 63 complete themes.
 </p>
 
 <p align="center">
@@ -73,6 +73,7 @@ You need Windows 10 (version 1809 or later) or Windows 11, 64-bit. Windows 11 al
 - **AutoEQ:** upload *your own* headphone measurement, pick a target (Harman Over-Ear 2018, Harman In-Ear 2019, Diffuse Field, Flat or a custom one), and DriftKord fits the filters itself. You can also import a ready-made Equalizer APO, `ParametricEQ.txt` or `GraphicEQ.txt` file. No headphone database is bundled.
 - **Speaker EQ (room correction):** import REW or CSV measurements per channel, or **measure with a microphone** (logarithmic sweep). Corrections apply only between a bass limit and a room limit, toward Harman In-Room or B&K targets.
 - **Auto preamp** prevents clipping, and the response graph shows the original, target and corrected curves.
+- **Sound bar:** jump between EQ, Time-Machine, Stem Isolator and Soundstage, see which ones you changed, and reset one page or all sound settings (with Undo).
 
 ### Sound design
 - **Sonic Time-Machine:** 16 recreations of how music sounded in different eras: 1925 shellac gramophone, 1950s AM radio, 1962 diner jukebox, 1970s tube amp, 1974 8-track, 1989 Walkman tape, vinyl lathe, 1986 boombox, 1992 early CD, 1995 landline phone, 2001 128k MP3, 2008 loudness war, 2012 club PA, 2018 lo-fi beats, live stadium and concert hall. Each comes with animated VU meters.
@@ -91,11 +92,14 @@ You need Windows 10 (version 1809 or later) or Windows 11, 64-bit. Windows 11 al
 
 ### Library and tools
 - A fast SQLite library: tracks, albums, artists, a **folder tree**, playlists, ratings and play history.
+- **Album-first browsing:** an artist opens to their albums, an album opens to its tracks. **Recently added** and **Added by year** sections.
+- **Your own Library sections:** drag them into order, hide any of them, or add sections grouped by genre, decade, format or a smart playlist. Drag column headers to reorder columns.
+- **Right-click menus** for tracks, albums and artists, including **Show in File Explorer** and **Open album folder**.
 - **Tag editor** with batch editing, including Composer, Conductor, Label, Catalog #, ISRC, Dynamic Range and more. Also cover art, tags from file names, and ReplayGain scanning.
 - **Acoustic X-Ray:** spectrum, LUFS, dynamic range, phase correlation, and **fake-lossless detection**.
 - **Mood-Terrain:** a 3D map of your library by energy and brightness.
 - **Library Tools:**
-  - **Auto-Tag:** looks up missing tags on MusicBrainz, plus album art, lyrics (.lrc) and artist photos. It guesses from file names when tags are empty, and shows a preview so you can review before anything is written.
+  - **Auto-Tag:** looks up missing tags on MusicBrainz, plus album art, lyrics (.lrc) and artist photos. Matches are scored on title, artist, duration and album, and each album is matched to one release. It guesses from file names when tags are empty, and shows a preview with only confident matches ticked. Tools keep running in the background when you switch pages.
   - **Organize:** renames and moves files into `Artist\Album\Track` (or your own pattern, e.g. `{albumartist}\[{year} - ]{album}\{track:2} {title}`). Lyrics files and folder art move with them, and you can undo.
   - **Duplicates:** finds the same song or identical files and keeps the best copy (lossless, hi-res, rating, plays). Extras can be removed from the library or sent to the Recycle Bin.
   - **Missing files:** relinks moved files by name, keeping ratings, play counts and playlists, or removes them.
@@ -107,12 +111,16 @@ You need Windows 10 (version 1809 or later) or Windows 11, 64-bit. Windows 11 al
 - **Custom columns** (including clickable star ratings) and **conditional colour-coding** of rows by rating, format, play count or any rule.
 
 ### Look and feel
-- **57 themes in 12 families:** DriftKord (the default, Black and White), Gaming, Zen & Nature, Audiophile Hi-Fi, Synthwave, Minimalist, Cosmic & Sci-Fi, Brutalist, Luxury, Seasonal, Retro OS and Mobile OS.
+- **63 themes in 13 families:** DriftKord (the default, Black and White), Liquid (a flowing silk background in six colours), Gaming, Zen & Nature, Audiophile Hi-Fi, Synthwave, Minimalist, Cosmic & Sci-Fi, Brutalist, Luxury, Seasonal, Retro OS and Mobile OS.
 - **Custom theme:** a Vivaldi-style editor covering layout, navigation, controls, every colour, fonts, density, backgrounds and lyrics, with undo and redo.
 - **Mods:** your own `.css` files, `.js` scripts (opt-in) and shareable theme presets.
 - **Adaptive colours** taken from the album art.
-- **10 visualizers,** a Focus HUD overlay for gaming, and automatic **ducking** for games and calls.
+- **11 visualizers** (including **Liquid**, which flows with the bass), a Focus HUD overlay for gaming, and automatic **ducking** for games and calls.
 - **Modular layout:** the sidebar can be full, icons-only or hidden. Add a resizable right-hand panel (queue, lyrics, artist or now playing), reorder or hide the Now Playing sections, and use the compact mini player and full-screen **Theater Mode** (press T).
+
+### Lite Mode and updates
+- **Lite Mode** (Ctrl+L): a small player window that frees most of the app's memory (about 70–120 MB while playing, down from about 640 MB).
+- **In-app updates:** DriftKord checks this repository's releases, shows what's new and can download and run the installer for you.
 
 ### Windows integration
 - Media keys, the Windows 11 media flyout and lock-screen controls (SMTC).
@@ -165,6 +173,9 @@ DriftKord/
 - **Spotify, Apple Music, TIDAL and Amazon Music** are DRM-protected. They play through their own web players, so DriftKord's EQ can't change them, and DriftKord does not try to bypass the protection. You need your own subscription to each service.
 - **Dolby Atmos** is rendered from the channel bed. Dolby's object metadata isn't available outside licensed Dolby software. DST-compressed SACD images aren't supported (plain-DSD images are).
 - **FFmpeg** is optional. It's only needed for TrueHD, DTS, WavPack, Opus and TTA, for example via `winget install ffmpeg`. DriftKord finds it automatically.
+- **Route through DriftKord** works for YouTube Music and Vivaldi Radio. Radio stations whose servers don't allow their stream to be processed play directly, without EQ.
+- **Lite Mode** can't reliably go below about 50 MB, because the Windows WebView2 runtime needs part of that memory.
+- **Updates** come from this repository's GitHub releases. Each release needs a higher version tag (e.g. `v1.5.0`) and a `DriftKord-Setup.exe` asset.
 - **YouTube** ad blocking depends on YouTube's site, which changes often. Check YouTube's terms for your region.
 
 ## Privacy

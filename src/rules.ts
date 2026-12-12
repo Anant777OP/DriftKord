@@ -36,7 +36,29 @@ export interface LayoutPrefs {
   nav: NavMode; aside: AsideMode; asideWidth: number; npOrder: NpSection[]; npHidden: NpSection[];
   tabbedPlaylists: boolean; compactRows: boolean;
 }
+export type SectionKind = "tracks" | "albums" | "artists" | "folders" | "inbox" | "recent" | "years" | "group" | "smart";
+export interface LibSection { id: string; label: string; kind: SectionKind; hidden?: boolean; field?: string; smartId?: string }
+export const BUILTIN_SECTIONS: LibSection[] = [
+  { id: "tracks", label: "Tracks", kind: "tracks" },
+  { id: "albums", label: "Albums", kind: "albums" },
+  { id: "artists", label: "Artists", kind: "artists" },
+  { id: "recent", label: "Recently added", kind: "recent" },
+  { id: "years", label: "Added by year", kind: "years" },
+  { id: "folders", label: "Folders", kind: "folders" },
+  { id: "inbox", label: "Inbox", kind: "inbox" },
+];
+/** Fields albums can be grouped by in a custom Library section. */
+export const GROUP_FIELDS = [
+  { id: "addedYear", label: "Year added to library" },
+  { id: "year", label: "Release year" },
+  { id: "decade", label: "Decade" },
+  { id: "genre", label: "Genre" },
+  { id: "format", label: "Format" },
+  { id: "albumArtist", label: "Album artist" },
+];
 export interface LibPrefs {
+  /** Library sections (tabs): order, visibility and custom ones */
+  sections: LibSection[];
   columns: string[];
   colorRules: ColorRule[];
   virtualTags: VirtualTag[];
@@ -57,6 +79,7 @@ export const newGroup = (match: "all" | "any" = "all", rules: Cond[] = [newRule(
 
 export function defaultPrefs(): LibPrefs {
   return {
+    sections: BUILTIN_SECTIONS.map((x) => ({ ...x })),
     columns: DEFAULT_COLUMNS,
     colorRules: [
       { id: uid(), name: "Favourites", enabled: false, color: "#f5b942", style: "bar", cond: newGroup("all", [newRule("rating", "ge", "4")]) },
@@ -112,6 +135,7 @@ export async function loadPrefs() {
       prefs = { ...d, ...p, layout: { ...d.layout, ...(p.layout ?? {}) } };
       // sections added in later versions
       for (const s of NP_SECTIONS) if (!prefs.layout.npOrder.includes(s.id)) prefs.layout.npOrder.push(s.id);
+      for (const b of BUILTIN_SECTIONS) if (!prefs.sections.some((x) => x.id === b.id)) prefs.sections.push({ ...b });
       subs.forEach((s) => s());
     }
   } catch { /* keep defaults */ }

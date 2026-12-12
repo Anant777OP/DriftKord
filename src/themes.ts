@@ -10,7 +10,7 @@ export type Surface =
   | "brushed" | "scanlines" | "mica" | "paper" | "carbon" | "grid" | "marble" | "velvet" | "noise" | "holo"
   | "concrete" | "blueprint" | "stars" | "silk" | "wood" | "pinstripe" | "aero" | "none";
 export type IconStyle = "line" | "bold" | "pixel" | "hairline" | "duotone";
-export type Particles = "none" | "rain" | "snow" | "petals" | "leaves" | "stars" | "bubbles" | "embers" | "fireflies";
+export type Particles = "none" | "rain" | "snow" | "petals" | "leaves" | "stars" | "bubbles" | "embers" | "fireflies" | "liquid" | "liquid-cycle";
 export type Motion = "snappy" | "smooth" | "bouncy" | "instant";
 
 export interface Palette {
@@ -63,6 +63,21 @@ export const THEMES: Theme[] = [
       viz: "horizon", blurb: "The original, inverted. Paper white, ink black, the same quiet geometry.",
     },
   ]),
+  // ------------------------------------------------------------------ Liquid (flowing silk background)
+  ...cat("Liquid", ([
+    ["liquid-silver", "Liquid Silver", "#f2f2f2", "#7d7d7d", "Monochrome silk flowing behind everything, catching the light."],
+    ["liquid-gold", "Liquid Gold", "#f4d23c", "#8a6a00", "Molten gold folds drifting through the dark."],
+    ["liquid-crimson", "Liquid Crimson", "#ff3b4e", "#7a0f1c", "Deep red satin rippling slowly behind your music."],
+    ["liquid-emerald", "Liquid Emerald", "#2fe08a", "#0b6b3c", "Green aurora silk in a black room."],
+    ["liquid-violet", "Liquid Violet", "#a36bff", "#3d1f8a", "Ultraviolet ribbons, soft and slow."],
+    ["liquid-spectrum", "Liquid Spectrum", "#7fd6ff", "#4a5bd1", "The liquid slowly cycles through every colour."],
+  ] as const).map(([id, name, accent, accent2, blurb]): Def => ({
+    id, name, layout: "bottom-bar", control: "fader", chrome: "minimal", surface: "none",
+    icon: "line", particles: id === "liquid-spectrum" ? "liquid-cycle" : "liquid", motion: "smooth", radius: 14, shadow: "none",
+    fonts: { display: "Unbounded", body: "Inter", mono: "JetBrains Mono" },
+    c: { bg: "#030303", bg2: "#070707", panel: "rgba(8,8,8,.42)", panel2: "rgba(255,255,255,.07)", text: "#f4f4f4", muted: "#9a9a9a", accent, accent2, border: "rgba(255,255,255,.10)", glow: accent },
+    viz: "liquid", blurb,
+  }))),
   // ------------------------------------------------------------------ 1. Gaming
   ...cat("Gaming", [
     {

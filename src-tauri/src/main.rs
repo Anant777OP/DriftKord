@@ -9,6 +9,7 @@ mod bio;
 mod tools;
 mod dlna;
 mod dsp;
+mod extras;
 mod stretch;
 mod formats;
 mod focus;
@@ -795,6 +796,33 @@ async fn reveal_in_explorer(path: String) -> R<()> {
         .map_err(|e| e.to_string())
 }
 
+/// Open a folder (or a file's folder) in Explorer.
+#[tauri::command]
+async fn open_folder(path: String) -> R<()> {
+    extras::open_folder(&path)
+}
+
+#[tauri::command]
+async fn check_update() -> R<extras::UpdateInfo> {
+    blocking(extras::check_update).await
+}
+
+#[tauri::command]
+async fn install_update(url: String, name: String) -> R<()> {
+    blocking(move || extras::install_update(&url, &name)).await
+}
+
+/// Lite Mode: lower WebView2 memory target, free the video view and trim working sets.
+#[tauri::command]
+async fn lite_mode(app: AppHandle, on: bool) -> R<extras::MemoryUsage> {
+    Ok(extras::set_lite(&app, on))
+}
+
+#[tauri::command]
+async fn memory_usage(trim: Option<bool>) -> R<extras::MemoryUsage> {
+    blocking(move || Ok(extras::memory(trim.unwrap_or(false)))).await
+}
+
 // ============================================================================================
 // Shell, YouTube, focus, SMTC
 // ============================================================================================
@@ -827,17 +855,18 @@ async fn yt_show_at(app: AppHandle, service: Option<String>, x: f64, y: f64, w: 
 
 /// Route YouTube Music's audio through DriftKord's engine (DSP, volume, ducking, output device) or not.
 #[tauri::command]
-async fn yt_route(app: AppHandle, s: State<'_, AppState>, on: bool) -> R<()> {
+async fn yt_route(app: AppHandle, s: State<'_, AppState>, on: bool, service: Option<String>) -> R<()> {
+    let svc = service.unwrap_or_else(|| "youtube".into());
     if on {
+        *decoder::STREAM_LABEL.lock() = if svc == "vivaldi" { "Vivaldi Radio".into() } else { "YouTube Music".into() };
         let buf = decoder::StreamBuf::new();
         *youtube::STREAM.lock() = Some(buf.clone());
         s.engine.play_stream(buf);
-        youtube::control_in(&app, Some("youtube"), "route", Some(1.0))
     } else {
         *youtube::STREAM.lock() = None;
         s.engine.stop_stream();
-        youtube::control_in(&app, Some("youtube"), "route", Some(0.0))
     }
+    youtube::set_route(&app, &svc, on)
 }
 
 /// Diagnostics for the routed YouTube stream: dropouts so far and current cushion (ms).
@@ -1132,6 +1161,11 @@ fn main() {
             save_lyrics,
             compute_replaygain,
             reveal_in_explorer,
+            open_folder,
+            check_update,
+            install_update,
+            lite_mode,
+            memory_usage,
             shell_status,
             shell_register,
             shell_unregister,

@@ -265,7 +265,8 @@
       paused: !isPlaying(el),
       volume: el ? el.volume : 1,
       adsSkipped: 0,
-      routed: false,
+      routed: ROUTABLE ? wantRoute : false,
+      routeBlocked: ROUTABLE ? routeBlocked : undefined,
       url: location.href,
     });
   }
@@ -322,6 +323,111 @@
     root.classList.toggle('dk-integrated', integrated);
   }
 
+
+  // ------------------------------------------------------------ route plain (non-DRM) radio audio into DriftKord's engine
+  // Only for services the host marks routable (internet radio). The page's own element is never
+  // hooked: when the station's server allows it (CORS), a private copy of the same live stream is
+  // played through Web Audio, captured as PCM for DriftKord's engine (EQ, DSP, output device), and
+  // the page's element is muted. Streams that don't allow it (or HLS/MSE, or anything with DRM
+  // media keys) simply keep playing directly, and the host is told `routeBlocked`.
+  var ROUTABLE = !!window.__DK_ROUTABLE;
+  var wantRoute = false, routeBlocked = false, routing = false;
+  let ractx = null, rsink = null, rnode = null, rstate = 'idle', shadow = null, shadowSrc = null, mutedEl = null;
+  const corsOk = new Map(); // origin -> true | false | Promise
+  function b64(i16) {
+    const u8 = new Uint8Array(i16.buffer, i16.byteOffset, i16.byteLength);
+    let s = '';
+    for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+  function rctx() {
+    if (!ractx) {
+      ractx = new AudioContext({ sampleRate: 48000, latencyHint: 'playback' });
+      rsink = ractx.createGain();
+      rsink.gain.value = 0; // the page stays silent; DriftKord plays the audio
+      rsink.connect(ractx.destination);
+    }
+    if (ractx.state === 'suspended') ractx.resume().catch(() => {});
+    return ractx;
+  }
+  function ensureNode() {
+    if (rstate !== 'idle') return;
+    rstate = 'loading';
+    rctx().audioWorklet.addModule('/__driftkord__/capture.js').then(() => {
+      rnode = new AudioWorkletNode(ractx, 'dk-capture', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
+      rnode.port.onmessage = (e) => {
+        if (!routing || !shadow || shadow.paused) return;
+        try { window.chrome.webview.postMessage('WAPCM:' + b64(e.data)); } catch (_) {}
+      };
+      rnode.connect(rsink);
+      rstate = 'ready';
+      syncRoute();
+    }).catch(() => { rstate = 'failed'; routeBlocked = true; report('state'); });
+  }
+  function srcOf(el) { return el ? (el.currentSrc || el.src || '') : ''; }
+  function probe(url) {
+    let origin;
+    try { origin = new URL(url).origin; } catch (_) { return false; }
+    const known = corsOk.get(origin);
+    if (known === true || known === false) return known;
+    if (!known) {
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), 6000);
+      corsOk.set(origin, fetch(url, { mode: 'cors', cache: 'no-store', signal: ac.signal })
+        .then((r) => { try { ac.abort(); } catch (_) {} return r.ok; })
+        .catch(() => false)
+        .then((ok) => { clearTimeout(timer); corsOk.set(origin, ok); syncRoute(); report('state'); return ok; }));
+    }
+    return null; // still finding out
+  }
+  /** Can the current stream be copied? true / false / null (checking). */
+  function copyable(el) {
+    if (!el || el.mediaKeys) return false;
+    const src = srcOf(el);
+    if (!/^https:\/\//i.test(src)) return false; // blob: (HLS via MSE), data:, http:
+    return probe(src);
+  }
+  function stopShadow() {
+    routing = false;
+    if (shadow) { try { shadow.pause(); } catch (_) {} shadow.removeAttribute('src'); try { shadow.load(); } catch (_) {} shadowSrc = null; }
+    if (mutedEl) { mutedEl.muted = false; mutedEl = null; }
+  }
+  function syncRoute() {
+    if (!ROUTABLE) return;
+    const el = media();
+    const ok = copyable(el);
+    const blocked = ok === false && !!el && !!srcOf(el);
+    if (blocked !== routeBlocked) { routeBlocked = blocked; report('state'); }
+    if (!wantRoute || ok !== true || !isPlaying(el)) {
+      if (!wantRoute || ok === false || (el && el.paused)) stopShadow();
+      return;
+    }
+    ensureNode();
+    if (rstate !== 'ready') return;
+    if (!shadow) {
+      shadow = new Audio();
+      shadow.crossOrigin = 'anonymous';
+      shadow.preload = 'none';
+      const node = rctx().createMediaElementSource(shadow);
+      node.connect(rnode);
+    }
+    const src = srcOf(el);
+    if (shadowSrc !== src || shadow.paused) {
+      shadowSrc = src;
+      shadow.src = src;
+      try { window.chrome.webview.postMessage('WAPCMFLUSH'); } catch (_) {}
+      origPlay.call(shadow).catch(() => { stopShadow(); });
+    }
+    if (mutedEl && mutedEl !== el) mutedEl.muted = false;
+    el.muted = true;
+    mutedEl = el;
+    routing = true;
+  }
+  if (ROUTABLE) {
+    ['play', 'pause', 'loadstart', 'emptied', 'ended'].forEach((ev) => document.addEventListener(ev, () => setTimeout(syncRoute, 50), true));
+    setInterval(syncRoute, 1500);
+  }
+
   // ------------------------------------------------------------ remote control API
   let fadeTimer = null;
   window.__WA = {
@@ -342,6 +448,7 @@
       setTimeout(() => { if (!el.paused) el.pause(); }, 400);
     },
     toggle() { if (isPlaying(media())) window.__WA.pause(); else window.__WA.play(); },
+    route(on) { wantRoute = !!on && ROUTABLE; syncRoute(); report('state'); },
     next() { skip('next'); },
     prev() { skip('prev'); },
     seek(t) {
@@ -380,7 +487,6 @@
     },
     startSilent() { elements.forEach((el) => { el.volume = 0; }); },
     report,
-    route() {},
     integrate(on) { integrated = !!on; ensureStyle(); if (integrated) hideBars(); },
   };
 })();

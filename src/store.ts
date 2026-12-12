@@ -2,7 +2,7 @@
 // that must never trigger React re-renders (visualizers read it in requestAnimationFrame).
 import { useSyncExternalStore } from "react";
 import type {
-  AudioStatus, DspParams, FocusState, Frame, Ltas, QueueItem, ScanProgress, AnalysisProgress, Track, YtState,
+  AudioStatus, DspParams, FocusState, Frame, Ltas, QueueItem, ScanProgress, AnalysisProgress, Track, YtState, UpdateInfo,
 } from "./api";
 import { defaultDsp } from "./api";
 import type { BeatMode, LayerId } from "./soundscapes";
@@ -14,7 +14,7 @@ export type ViewId =
   | "nowplaying" | "library" | "queue" | "playlists" | "youtube" | "eq" | "timemachine" | "moodmap"
   | "autodj" | "stems" | "soundstage" | "soundscapes" | "xray" | "metadata" | "settings" | "themes" | "autoplay" | "tools";
 
-export type VizId = "silk" | "balloon" | "gate" | "glow" | "albumart" | "animal" | "graffiti" | "ink" | "orbit" | "horizon";
+export type VizId = "silk" | "balloon" | "gate" | "glow" | "albumart" | "animal" | "graffiti" | "ink" | "orbit" | "horizon" | "liquid";
 
 export interface LyricLine { time: number; text: string }
 
@@ -101,6 +101,10 @@ export interface State {
   ytIntegrated: boolean;
   /** Play YouTube Music through DriftKord's audio engine (DSP, output device, ducking). */
   ytRouteEngine: boolean;
+  /** Lite Mode: mini player, low memory */
+  lite: boolean;
+  /** a newer release found by the update check */
+  update: UpdateInfo | null;
   soundscape: SoundscapeState;
   /** full-screen player (opened by clicking the album art) */
   fullPlayer: boolean;
@@ -161,6 +165,8 @@ const initial: State = {
   hudScale: 1,
   ytIntegrated: true,
   ytRouteEngine: true,
+  lite: false,
+  update: null,
   scrobbleLog: [],
   fullPlayer: false,
   theater: false,

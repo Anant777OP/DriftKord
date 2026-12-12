@@ -2,6 +2,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { CastPanel, EnginePanel, PlaybackPanel } from "./Engine";
 import { LayoutPanel } from "./LayoutPanel";
+import { UpdatesPanel } from "./AppExtras";
 import { emit, listen } from "@tauri-apps/api/event";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, DeviceInfo, FocusConfig, fmtTime, OutputConfig, QueueItem, ShellStatus, TagData, TagPatch, Track } from "../api";
@@ -166,10 +167,17 @@ export function Streaming() {
         <span title={`Use DriftKord's player bar and hide ${svc.name}'s own play/pause bar`}><Toggle on={integrated} onChange={(v) => setState({ ytIntegrated: v })} label="DriftKord controls" /></span>
         {isYt ? (
           <>
-            <span title="Play YouTube Music through DriftKord's audio engine: EQ, Time-Machine, stems, soundstage, crossfeed, ducking and your chosen output device"><Toggle on={routed} onChange={(v) => setState({ ytRouteEngine: v })} label="Route through DriftKord" /></span>
+            <span title="Play YouTube Music and Vivaldi Radio through DriftKord's audio engine: EQ, Time-Machine, stems, soundstage, crossfeed, ducking and your chosen output device"><Toggle on={routed} onChange={(v) => setState({ ytRouteEngine: v })} label="Route through DriftKord" /></span>
             <button className={`btn small shield-badge ${showShield ? "on" : ""}`} onClick={() => setShowShield(!showShield)} title="Ad & tracker shield details">
               🛡 {ad.blocked.toLocaleString()}
             </button>
+          </>
+        ) : svc.routable ? (
+          <>
+            <span title="Play radio through DriftKord's audio engine (EQ, DSP, output device) when the station allows it"><Toggle on={routed} onChange={(v) => setState({ ytRouteEngine: v })} label="Route through DriftKord" /></span>
+            {reported?.routeBlocked
+              ? <span className="sp-badge warn" title="This station's server doesn't allow its stream to be processed, so it plays directly (no EQ). Most other stations work.">Direct · this station blocks EQ</span>
+              : reported?.routed ? <span className="sp-badge ok" title="The station plays through DriftKord's engine: EQ, Time-Machine, crossfeed and your output device apply">EQ &amp; DSP on</span> : null}
           </>
         ) : (
           <span
@@ -211,7 +219,7 @@ export function Streaming() {
           <div className="yt-host-placeholder">
             {isYt ? <Icon name="youtube" size={40} /> : <span className="stream-dot big" style={{ ["--svc" as string]: svc.color }} />}
             Loading {svc.name}…
-            {!isYt && <span className="muted small">Sign in once — DriftKord remembers it. Requires: {svc.note}.</span>}
+            {!isYt && <span className="muted small">{svc.drm ? <>Sign in once — DriftKord remembers it. Requires: {svc.note}.</> : svc.note}</span>}
           </div>
         </div>
       )}
@@ -448,6 +456,7 @@ export function Settings() {
         <EnginePanel />
         <CastPanel />
         <LayoutPanel onTheater={() => window.dispatchEvent(new CustomEvent("dk-theater"))} />
+        <UpdatesPanel />
         <Panel title="Windows integration">
           {shell && (
             <>

@@ -450,6 +450,15 @@ async function loadStudio(): Promise<Studio> {
   saved = d;
   return d;
 }
+const studioSubs = new Set<(s: Studio) => void>();
+/** Current EQ Studio state (loads it if needed). */
+export function getStudio(): Promise<Studio> { return loadStudio(); }
+/** Replace the whole EQ Studio state (reset / undo), apply it and refresh an open EQ page. */
+export function setStudio(s: Studio) {
+  persist(s);
+  pushToEngine(s);
+  studioSubs.forEach((f) => f(s));
+}
 let saveTimer = 0;
 function persist(s: Studio) {
   saved = s;
@@ -670,7 +679,11 @@ export function EqStudio() {
   const [help, setHelp] = useState(false);
   const [busy, setBusy] = useState("");
   const dsp = useStore((x) => x.dsp);
-  useEffect(() => { if (!s) loadStudio().then(setS); }, []);
+  useEffect(() => {
+    if (!s) loadStudio().then(setS);
+    studioSubs.add(setS);
+    return () => { studioSubs.delete(setS); };
+  }, []);
   const update = (patch: Partial<Studio> | ((x: Studio) => Studio)) => {
     setS((prev) => {
       if (!prev) return prev;
