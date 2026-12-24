@@ -95,8 +95,53 @@ pub fn primary_artist(a: &str) -> String {
 
 const MUSIC_WORDS: [&str; 14] = ["singer", "band", "musician", "rapper", "composer", "songwriter", "duo", "group", "dj", "producer", "music", "vocalist", "orchestra", "guitarist"];
 
-/// MusicBrainz: best matching artist -> (fields, wikipedia title if linked)
-fn musicbrainz(name: &str, bio: &mut ArtistBio) -> Option<String> {
+/// One possible artist for a name, so the user can choose when the automatic match is wrong.
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Candidate {
+    pub id: String,
+    pub name: String,
+    pub disambiguation: String,
+    pub kind: String,
+    pub area: String,
+    pub years: String,
+    pub score: i64,
+}
+
+/// Artists on MusicBrainz that match a name, best first.
+pub fn candidates(artist: &str) -> Vec<Candidate> {
+    let name = primary_artist(artist);
+    let q = format!("https://musicbrainz.org/ws/2/artist?query={}&limit=10&fmt=json", enc(&format!("artist:\"{name}\" OR alias:\"{name}\"")));
+    let Some(res) = mb_json(&q) else { return Vec::new() };
+    res["artists"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|x| {
+                    let b = x["life-span"]["begin"].as_str().unwrap_or("").get(0..4).unwrap_or("").to_string();
+                    let e = x["life-span"]["end"].as_str().unwrap_or("").get(0..4).unwrap_or("").to_string();
+                    Candidate {
+                        id: x["id"].as_str().unwrap_or("").to_string(),
+                        name: x["name"].as_str().unwrap_or("").to_string(),
+                        disambiguation: x["disambiguation"].as_str().unwrap_or("").to_string(),
+                        kind: x["type"].as_str().unwrap_or("").to_string(),
+                        area: x["area"]["name"].as_str().unwrap_or("").to_string(),
+                        years: match (b.is_empty(), e.is_empty()) { (false, false) => format!("{b} – {e}"), (false, true) => format!("from {b}"), _ => String::new() },
+                        score: x["score"].as_i64().unwrap_or(0),
+                    }
+                })
+                .filter(|c| !c.id.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// MusicBrainz: best matching artist (or the one the user picked) -> (fields, wikipedia title if linked)
+fn musicbrainz(name: &str, pick: Option<&str>, bio: &mut ArtistBio) -> Option<String> {
+    if let Some(id) = pick {
+        let full = mb_json(&format!("https://musicbrainz.org/ws/2/artist/{id}?inc=url-rels+genres+tags&fmt=json"))?;
+        return musicbrainz_fill(name, id, &full, bio);
+    }
     let q = format!("https://musicbrainz.org/ws/2/artist?query={}&limit=5&fmt=json", enc(&format!("artist:\"{name}\"")));
     let res = mb_json(&q)?;
     let target = norm(name);
@@ -108,6 +153,10 @@ fn musicbrainz(name: &str, bio: &mut ArtistBio) -> Option<String> {
         .or_else(|| artists.first().filter(|a| a["score"].as_i64().unwrap_or(0) >= 95))?;
     let id = best["id"].as_str()?.to_string();
     let full = mb_json(&format!("https://musicbrainz.org/ws/2/artist/{id}?inc=url-rels+genres+tags&fmt=json")).unwrap_or_else(|| best.clone());
+    musicbrainz_fill(name, &id, &full, bio)
+}
+
+fn musicbrainz_fill(name: &str, id: &str, full: &Value, bio: &mut ArtistBio) -> Option<String> {
     bio.found = true;
     bio.name = full["name"].as_str().unwrap_or(name).to_string();
     bio.kind = full["type"].as_str().unwrap_or("").to_string();
@@ -313,7 +362,7 @@ fn wikipedia(title: &str, bio: &mut ArtistBio) -> bool {
     !bio.summary.is_empty()
 }
 
-pub fn lookup(artist: &str) -> ArtistBio {
+pub fn lookup(artist: &str, pick: Option<&str>) -> ArtistBio {
     let name = primary_artist(artist);
     let mut bio = ArtistBio { name: name.clone(), ..Default::default() };
     if name.is_empty() {
@@ -321,7 +370,12 @@ pub fn lookup(artist: &str) -> ArtistBio {
     }
     // MusicBrainz knows exactly which article belongs to the artist; if it's busy or doesn't know,
     // find the article on Wikipedia directly
-    let wiki_title = musicbrainz(&name, &mut bio).or_else(|| wikipedia_direct(&name)).or_else(|| wikipedia_search(&name));
+    // an artist the user picked: only their own linked article, never a guess by name
+    let wiki_title = if pick.is_some() {
+        musicbrainz(&name, pick, &mut bio)
+    } else {
+        musicbrainz(&name, None, &mut bio).or_else(|| wikipedia_direct(&name)).or_else(|| wikipedia_search(&name))
+    };
     if let Some(t) = wiki_title {
         if wikipedia(&t, &mut bio) {
             bio.found = true;

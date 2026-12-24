@@ -471,6 +471,45 @@ pub fn integrated_lufs(blocks: &[f64]) -> f32 {
     (-0.691 + 10.0 * (gated.iter().sum::<f64>() / gated.len() as f64).log10()) as f32
 }
 
+/// Loudness overview of a whole file for the waveform seek bar: `n` values, 0–255.
+pub fn waveform(path: &Path, n: usize) -> Result<Vec<u8>, String> {
+    let mut src = decoder::open(path, false)?;
+    // energy per 20 ms block, folded down to `n` bars at the end (works without knowing the length)
+    let block = ((src.info().sample_rate.max(8000) as f64) * 0.02) as usize;
+    let (mut blocks, mut acc, mut cnt): (Vec<f32>, f64, usize) = (Vec::new(), 0.0, 0);
+    let mut chunk = Vec::new();
+    loop {
+        chunk.clear();
+        if !src.decode_more(&mut chunk) {
+            break;
+        }
+        for f in chunk.chunks_exact(2) {
+            acc += (f[0] as f64).powi(2) + (f[1] as f64).powi(2);
+            cnt += 1;
+            if cnt == block {
+                blocks.push((acc / (2 * cnt) as f64).sqrt() as f32);
+                acc = 0.0;
+                cnt = 0;
+            }
+        }
+    }
+    if blocks.is_empty() {
+        return Err("No audio".into());
+    }
+    let bars: Vec<f32> = (0..n)
+        .map(|i| {
+            let a = i * blocks.len() / n;
+            let b = ((i + 1) * blocks.len() / n).max(a + 1).min(blocks.len());
+            let s = &blocks[a.min(blocks.len() - 1)..b];
+            // between average and peak, so both dense and dynamic music show their shape
+            let mx = s.iter().cloned().fold(0f32, f32::max);
+            (s.iter().sum::<f32>() / s.len() as f32 + mx) * 0.5
+        })
+        .collect();
+    let top = bars.iter().cloned().fold(1e-6f32, f32::max);
+    Ok(bars.iter().map(|v| ((v / top).powf(0.8) * 255.0) as u8).collect())
+}
+
 pub fn analyze_file(path: &Path) -> Result<TrackAnalysis, String> {
     let mut src = decoder::open(path, false)?;
     let info = src.info().clone();

@@ -192,8 +192,17 @@ h2, h3 { font-family: var(--font-display); margin: 0; font-weight: 700; }
 .nav-tabs button:hover { color: var(--text); background: var(--panel2); }
 .nav-tabs button.on { color: var(--bg); background: var(--accent); }
 .layout-cinema .nav-tabs { transition: opacity .5s; }
-.layout-cinema .nav-tabs button span { display: none; }
-.layout-cinema .nav-tabs button.on span, .layout-cinema .nav-tabs button:hover span { display: inline; }
+/* Cinema: icon tabs. Only the current page shows its name (it slides open smoothly); hovering shows a
+   floating label below the icon instead of widening the tab, so the row never shifts under the mouse. */
+.layout-cinema .nav-tabs-wrap { z-index: 20; }
+.layout-cinema .nav-tabs button { gap: 0; }
+.layout-cinema .nav-tabs button span { display: inline-block; max-width: 0; margin-left: 0; opacity: 0; overflow: hidden; white-space: nowrap; vertical-align: middle;
+  transition: max-width .32s cubic-bezier(.2,.7,.2,1), margin-left .32s cubic-bezier(.2,.7,.2,1), opacity .22s ease; }
+.layout-cinema .nav-tabs button.on span { max-width: 180px; margin-left: 6px; opacity: 1; }
+.tab-tip { position: absolute; top: calc(100% - 2px); transform: translateX(-50%); pointer-events: none; white-space: nowrap; z-index: 30;
+  padding: 4px 9px; border-radius: 7px; font-size: 12px; color: var(--text); background: color-mix(in srgb, var(--panel) 92%, #000);
+  border: var(--bw) solid var(--border); box-shadow: 0 6px 18px #0006; animation: tab-tip-in .16s ease-out both; }
+@keyframes tab-tip-in { from { opacity: 0; transform: translate(-50%, -3px); } to { opacity: 1; transform: translate(-50%, 0); } }
 
 .nav-rail { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0; border-right: var(--bw) solid var(--border); overflow-y: auto; background: color-mix(in srgb, var(--panel) 50%, transparent); }
 .nav-rail .icon-btn.active { background: var(--panel2); box-shadow: inset 2px 0 0 var(--accent); }
@@ -421,7 +430,9 @@ h2, h3 { font-family: var(--font-display); margin: 0; font-weight: 700; }
 .sp-badge.warn { border-color: #ffb020; color: #ffb020; }
 
 /* ---------------------------------------------------------------- now playing */
-.nowplaying { display: flex; flex-direction: column; gap: 12px; height: 100%; }
+/* min-height, not height: panels below the visualizer make the page taller than the window, and the
+   page has to grow with them so the bottom spacing (room for a floating player) comes after them */
+.nowplaying { display: flex; flex-direction: column; gap: 12px; min-height: 100%; }
 .np-stage { position: relative; flex: 1; min-height: 340px; border-radius: var(--radius); overflow: hidden; border: var(--bw) solid var(--border); box-shadow: var(--shadow); }
 .layout-cinema .np-stage { border: 0; border-radius: 0; min-height: calc(100vh - 220px); }
 .visualizer { display: block; width: 100%; height: 100%; }
@@ -576,7 +587,7 @@ h2, h3 { font-family: var(--font-display); margin: 0; font-weight: 700; }
 .verdict.good { color: #2bd46a; border: 1px solid #2bd46a66; }
 .verdict.bad { color: #ff5a5a; border: 1px solid #ff5a5a66; }
 .fake-list summary { cursor: pointer; color: #ffb020; }
-.moodmap { height: 100%; }
+.moodmap { min-height: 100%; }
 .map-wrap { position: relative; flex: 1; min-height: 420px; border-radius: var(--radius); overflow: hidden; border: var(--bw) solid var(--border); }
 .map-canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
 .map-tip { position: absolute; left: 16px; bottom: 16px; padding: 10px 14px; border-radius: var(--radius); background: color-mix(in srgb, var(--panel) 90%, transparent); border: var(--bw) solid var(--accent); backdrop-filter: blur(12px); max-width: 320px; }
@@ -1600,7 +1611,7 @@ h2, h3 { font-family: var(--font-display); margin: 0; font-weight: 700; }
 .nowplaying.video-mode .np-overlay .np-cover { width: 64px; height: 64px; }
 .nowplaying.video-mode .np-title { text-shadow: none; color: var(--text); font-size: 22px; }
 .nowplaying.video-mode .np-artist { text-shadow: none; color: var(--muted); }
-.np-video-stage { width: 100%; aspect-ratio: 16 / 9; max-height: calc(100vh - 330px); min-height: 220px; border-radius: var(--radius); border: var(--bw) solid var(--border); box-shadow: var(--shadow); }
+.np-video-stage { width: 100%; aspect-ratio: 16 / 9; max-height: calc(100vh - 440px); min-height: 220px; border-radius: var(--radius); border: var(--bw) solid var(--border); box-shadow: var(--shadow); }
 .viz-picker .viz-video { display: inline-flex; align-items: center; gap: 5px; border-style: dashed; }
 .viz-picker .viz-video.on { border-style: solid; }
 .video-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
@@ -2195,3 +2206,91 @@ button.link:hover { color: var(--accent); text-decoration: underline; }
 /* Liquid themes: flowing background behind the content */
 .liquid-bg { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
 canvas.visualizer { display: block; }
+
+/* Hardware-rack themes: section keys in one row that scrolls sideways (wheel, drag or the arrows) */
+.nav-rack.nav-tabs-wrap { flex-wrap: nowrap; padding: 6px 8px; }
+.nav-rack-strip { flex: 1; min-width: 0; display: flex; flex-wrap: nowrap; gap: 4px; padding: 2px 6px 4px; overflow-x: auto; scrollbar-width: none; scroll-behavior: smooth; }
+.nav-rack-strip::-webkit-scrollbar { display: none; }
+.nav-rack-strip .rack-key { flex: none; white-space: nowrap; padding: 5px 10px; }
+.nav-tabs-wrap.more-left > .nav-rack-strip { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 40px); mask-image: linear-gradient(90deg, transparent 0, #000 40px); }
+.nav-tabs-wrap.more-right > .nav-rack-strip { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent 100%); mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent 100%); }
+.nav-tabs-wrap.more-left.more-right > .nav-rack-strip { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 40px, #000 calc(100% - 40px), transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 40px, #000 calc(100% - 40px), transparent 100%); }
+
+/* full-screen player with lyrics turned off: the art and controls take the whole screen */
+.fp-body.no-panel { grid-template-columns: minmax(0, 1fr); }
+.fp-body.no-panel .fp-right { position: absolute; top: clamp(18px, 3.5vh, 44px); right: clamp(18px, 4vw, 64px); max-width: none; z-index: 2; }
+.fp-body.no-panel .fp-tabs { margin: 0; }
+
+/* Obsidian OLED: secondary text readable on true black */
+.theme-obsidian-oled .segmented button:not(.on), .theme-obsidian-oled .muted { color: #a6a6a6; }
+
+/* iOS: icon-only tab bar (names show as tooltips), centred, with iOS-like spacing */
+.theme-ios .nav-tabs { justify-content: safe center; padding: 6px 8px 7px; }
+.theme-ios .nav-tabs button { min-width: 50px; padding: 7px 6px; gap: 0; }
+.theme-ios .nav-tabs button span { display: none; }
+.theme-ios .nav-tabs button svg { width: 25px; height: 25px; }
+.theme-ios .nav-tabs button.on { color: #007aff; }
+
+/* artist biography: choose the right artist */
+.ab-pick { margin: 10px 0; padding: 10px 12px; border: var(--bw) solid var(--border); border-radius: var(--radius); background: var(--panel2); display: flex; flex-direction: column; gap: 8px; }
+.ab-pick-head { display: flex; align-items: center; gap: 8px; }
+.ab-pick-list { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow: auto; }
+.ab-pick-item { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 7px 10px; border-radius: calc(var(--radius) * .6); border: var(--bw) solid transparent; background: transparent; color: var(--text); cursor: pointer; }
+.ab-pick-item:hover { background: var(--panel); border-color: var(--border); }
+.ab-pick-item.on { border-color: var(--accent); }
+.ab-pick-name { font-weight: 600; }
+.ab-pick-name em { font-weight: 400; color: var(--muted); font-style: normal; }
+.ab-pick-meta { font-size: 12px; color: var(--muted); }
+.ab-wrong { margin-right: auto; }
+/* iOS: the large title sits above the library, so the list fills only the space that's left
+   and ends above the floating player instead of running underneath it */
+.theme-ios .app.view-library .main { display: flex; flex-direction: column; }
+.theme-ios .app.view-library .main > .ios-navbar, .theme-ios .app.view-library .main > .page-hero { flex: none; }
+.theme-ios .app.view-library .main > .library { flex: 1 1 0; height: auto; min-height: 0; }
+
+/* ---- Appearance: dark version of iOS (real iOS dark-mode colours) */
+.theme-ios.tone-dark .app > .titlebar { background: #000 !important; }
+.theme-ios.tone-dark .nav-tabs-wrap { background: rgba(22,22,22,.94); border-top-color: rgba(255,255,255,.16); }
+.theme-ios.tone-dark .nav-tabs button { color: #8e8e93; }
+.theme-ios.tone-dark .nav-tabs button:hover { color: #c7c7cc; }
+.theme-ios.tone-dark .nav-tabs button.on { color: #0a84ff; }
+.theme-ios.tone-dark .transport-dock { background: rgba(30,30,32,.86) !important; border-color: rgba(255,255,255,.12); }
+.theme-ios.tone-dark .panel-body, .theme-ios.tone-dark .track-table, .theme-ios.tone-dark .sc-layer, .theme-ios.tone-dark .ss-card,
+.theme-ios.tone-dark .int-card, .theme-ios.tone-dark .mod, .theme-ios.tone-dark .yt-now-chip { background: #1c1c1e; }
+.theme-ios.tone-dark .segmented button.on, .theme-ios.tone-dark .stream-tab.on { background: #636366; color: #fff; }
+.theme-ios.tone-dark .btn.primary, .theme-ios.tone-dark .settings .hud-look .row > .btn.on { background: #0a84ff; }
+.theme-ios.tone-dark .tbody .tr.sel, .theme-ios.tone-dark .tbody .tr:hover { background: rgba(255,255,255,.06); }
+.theme-ios.tone-dark .ios-navbar { color: #fff; background: rgba(0,0,0,.82); }
+.theme-ios.tone-dark .toast { background: rgba(44,44,46,.94); color: #fff; border-color: rgba(255,255,255,.12); }
+.theme-ios.tone-dark .glass-thumb, .theme-ios.tone-dark .toggle-knob { background: #fff; }
+
+/* ---- Appearance: any other theme switched to the opposite tone. Themes that paint bars with
+   fixed colours get the palette's colours instead, so nothing stays bright on dark (or dark on light). */
+.tone-flipped:not(.theme-ios) .app > .titlebar { background: var(--bg) !important; color: var(--text); }
+.tone-flipped:not(.theme-ios) .nav-tabs-wrap, .tone-flipped:not(.theme-ios) .nav-side, .tone-flipped:not(.theme-ios) .nav-rail { background: color-mix(in srgb, var(--panel) 85%, transparent); color: var(--text); }
+.tone-flipped:not(.theme-ios) .transport { background: color-mix(in srgb, var(--panel) 92%, transparent) !important; color: var(--text); }
+.tone-flipped:not(.theme-ios) .track-table, .tone-flipped:not(.theme-ios) .panel-body { background: color-mix(in srgb, var(--panel) 80%, transparent); }
+.tone-dark .rack-key { background: linear-gradient(#3a3d43, #24262a); color: #cfd3da; border-color: #000; }
+
+/* Appearance picker on the Themes page */
+.tone-pick { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.tone-pick .muted { font-size: 12px; }
+.theme-ios.tone-dark .page-hero, .theme-ios.tone-dark .toggle, .theme-ios.tone-dark .segmented button, .theme-ios.tone-dark .segmented button.on,
+.theme-ios.tone-dark .stream-tab, .theme-ios.tone-dark .settings .panel-body > .field > span, .theme-ios.tone-dark .settings .hud-look .row > .btn,
+.theme-ios.tone-dark select, .theme-ios.tone-dark input:not([type=range]):not([type=checkbox]):not([type=color]), .theme-ios.tone-dark textarea,
+.theme-ios.tone-dark .transport .icon-btn:not(.big) { color: #fff; }
+.theme-ios.tone-dark .play-btn, .theme-ios.tone-dark .icon-btn.big { color: #fff !important; }
+.theme-ios.tone-dark .segmented, .theme-ios.tone-dark select, .theme-ios.tone-dark input:not([type=range]):not([type=checkbox]):not([type=color]), .theme-ios.tone-dark textarea,
+.theme-ios.tone-dark .settings .hud-look .row > .btn { background: rgba(118,118,128,.24); }
+.theme-ios.tone-dark .segmented button.on { box-shadow: 0 3px 8px rgba(0,0,0,.3); }
+.theme-ios.tone-dark .icon-btn { color: #0a84ff; }
+/* flipped themes: backgrounds some themes paint with fixed colours follow the new palette instead */
+.tone-flipped .surface { background: radial-gradient(120% 80% at 50% -20%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 60%), linear-gradient(160deg, var(--bg2), var(--bg)) !important; }
+.tone-flipped .surface::before, .tone-flipped .surface::after { display: none; }
+
+/* Streaming → Your website */
+.web-addr { display: flex; gap: 6px; align-items: center; flex: 1 1 240px; min-width: 200px; max-width: 520px; }
+.web-addr input { flex: 1; min-width: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel2); color: var(--text); font: inherit; font-size: 13px; }
+.yt-host-placeholder.web-start { flex-direction: column; text-align: center; padding: 24px; color: var(--text); }
+.yt-host-placeholder.web-start .muted { max-width: 440px; }
+.yt-host-placeholder.web-start .web-addr { width: min(480px, 90%); max-width: none; flex: none; margin-top: 6px; }

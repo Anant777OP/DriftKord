@@ -4,8 +4,9 @@ import { itemService, serviceById } from "../streaming";
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api, fmtRate, fmtTime, Playlist, QueueItem, Track, trackToItem } from "../api";
 import { Icon, IconButton, MenuItem, openMenu, Panel, Segmented } from "../controls";
-import { enqueue, playIndex, playItems } from "../player";
+import { enqueue, playIndex, playItems, rescanLibrary } from "../player";
 import { shuffleAll, startRadio } from "../autoplay";
+import { canUndoQueue, snapshotQueue, undoQueue } from "../history";
 import { getState, setState, toast, useStore } from "../store";
 import {
   allFields, BUILTIN_SECTIONS, buildCtx, cmp, colorFor, Ctx, DEFAULT_COLUMNS, fieldById, folderOf, formatValue, GROUP_FIELDS, inInbox, isHires, LibSection, setPrefs, usePrefs,
@@ -261,7 +262,7 @@ export function Library() {
         </div>
         <button className="btn primary" onClick={shuffleAll} disabled={!tracks.length}><Icon name="shuffle" size={16} /> Shuffle all</button>
         <button className="btn" onClick={addFolder}><Icon name="folder" size={16} /> Add folder</button>
-        <button className="btn" onClick={() => api.libraryRescan().then(() => toast("Rescanning…"))}><Icon name="refresh" size={16} /> Rescan</button>
+        <button className="btn" onClick={rescanLibrary} title="Find new files, update changed ones and remove tracks whose files were deleted"><Icon name="refresh" size={16} /> Rescan</button>
         <div className="pop-anchor">
           <button className={`btn ${colsOpen ? "on" : ""}`} onClick={() => setColsOpen(!colsOpen)} title="Choose and arrange columns"><Icon name="columns" size={16} /> Columns</button>
           {colsOpen && <ColumnChooser onClose={() => setColsOpen(false)} />}
@@ -595,7 +596,7 @@ function useVisible<T extends Element>(): [React.RefObject<T>, boolean] {
   return [ref, v];
 }
 
-function AlbumCard({ a, onOpen, sub }: { a: AlbumInfo; onOpen: () => void; sub?: string }) {
+export function AlbumCard({ a, onOpen, sub }: { a: AlbumInfo; onOpen: () => void; sub?: string }) {
   const [ref, vis] = useVisible<HTMLDivElement>();
   const cover = useCover(vis ? a.tracks[0]?.path : undefined);
   const items = () => a.tracks.map(trackToItem);
@@ -874,6 +875,7 @@ export function Queue() {
   const qi = useStore((s) => s.queueIndex);
   const [drag, setDrag] = useState<number | null>(null);
   const move = (from: number, to: number) => {
+    snapshotQueue("moved a song");
     const q = [...queue];
     const [it] = q.splice(from, 1);
     q.splice(to, 0, it);
@@ -884,6 +886,7 @@ export function Queue() {
     setState({ queue: q, queueIndex: idx });
   };
   const remove = (i: number) => {
+    snapshotQueue(`removed “${queue[i].title}”`);
     const q = queue.filter((_, k) => k !== i);
     setState({ queue: q, queueIndex: i < qi ? qi - 1 : i === qi ? Math.min(qi, q.length - 1) : qi });
   };
@@ -900,7 +903,8 @@ export function Queue() {
       <div className="toolbar">
         <h2 className="view-title">Queue <span className="muted">· {queue.length} items · {fmtTime(total)}</span></h2>
         <button className="btn" onClick={saveAs} disabled={!queue.length}>Save as playlist</button>
-        <button className="btn danger" onClick={() => setState({ queue: [], queueIndex: -1 })}>Clear</button>
+        <button className="btn" onClick={undoQueue} disabled={!canUndoQueue()} title="Undo the last queue change (Ctrl+Z)">Undo</button>
+        <button className="btn danger" disabled={!queue.length} onClick={() => { snapshotQueue("cleared the queue"); setState({ queue: [], queueIndex: -1 }); toast("Queue cleared. Ctrl+Z brings it back"); }}>Clear</button>
       </div>
       <div className="queue-list" onDragOver={(e) => e.preventDefault()} onDrop={(e) => {
         const raw = e.dataTransfer.getData("application/x-wa-items");

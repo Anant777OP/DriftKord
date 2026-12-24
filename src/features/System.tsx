@@ -4,13 +4,13 @@ import { CastPanel, EnginePanel, PlaybackPanel } from "./Engine";
 import { LayoutPanel } from "./LayoutPanel";
 import { UpdatesPanel } from "./AppExtras";
 import { emit, listen } from "@tauri-apps/api/event";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api, DeviceInfo, FocusConfig, fmtTime, OutputConfig, QueueItem, ShellStatus, TagData, TagPatch, Track } from "../api";
 import { Icon, IconButton, Panel, Segmented, Slider, Toggle } from "../controls";
 import { enqueue, toggleHud } from "../player";
 import { AdaptiveMode, getState, live, setState, toast, useStore } from "../store";
 import { itemService, serviceById, SERVICES } from "../streaming";
-import { applyTheme, CATEGORIES, setPaletteOverride, THEMES, themeById } from "../themes";
+import { applyTheme, CATEGORIES, isLightPalette, setPaletteOverride, setThemeTone, subscribeTone, THEMES, themeById, themeTone, Tone } from "../themes";
 import { useCover } from "./Library";
 import { IntegrationsPanel } from "./Integrations";
 import { CustomThemeEditor, ModsManager } from "./CustomThemeEditor";
@@ -29,12 +29,38 @@ export function Streaming() {
   const streams = useStore((s) => s.streams);
   const cinema = useStore((s) => s.cinema);
   const fullPlayer = useStore((s) => s.fullPlayer);
+  const quick = useStore((s) => s.quick);
   const integrated = useStore((s) => s.ytIntegrated);
   const routed = useStore((s) => s.ytRouteEngine);
   const themeId = useStore((s) => s.themeId);
   const [showShield, setShowShield] = useState(false);
   const [unloaded, setUnloaded] = useState<string[]>([]);
-  const isUnloaded = unloaded.includes(svc.id);
+  // "Your website": the address the user chose (remembered); with none yet, a form shows instead
+  const [webUrl, setWebUrl] = useState(() => localStorage.getItem("dkWebUrl") ?? "");
+  const [webDraft, setWebDraft] = useState(webUrl);
+  const needsSite = svc.id === "web" && !webUrl;
+  const isUnloaded = unloaded.includes(svc.id) || needsSite;
+  const goWeb = (raw: string) => {
+    let u = raw.trim();
+    if (!u) return;
+    if (!/^https?:\/\//i.test(u)) u = "https://" + u;
+    try { new URL(u); } catch { toast("That doesn't look like a web address"); return; }
+    localStorage.setItem("dkWebUrl", u);
+    setWebUrl(u);
+    setWebDraft(u);
+    setUnloaded((x) => x.filter((id) => id !== "web"));
+    api.ytOpen(u, "web").catch((e) => toast(String(e)));
+  };
+  // After a restart the remembered site is loaded before its view is first shown. A site that is
+  // already open is left alone, so changing page, tab or theme never reloads it.
+  const [webReady, setWebReady] = useState(false);
+  useEffect(() => {
+    if (svc.id !== "web" || !webUrl || isUnloaded) return;
+    let alive = true;
+    api.webRestore(webUrl).catch((e) => toast(String(e))).finally(() => { if (alive) setWebReady(true); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [svc.id, isUnloaded]);
   const host = useRef<HTMLDivElement>(null);
   const yt = isYt ? reported ?? ytMain : reported;
   const current: QueueItem | null = yt?.videoId
@@ -45,7 +71,7 @@ export function Streaming() {
   // Keep the selected service's embedded view glued to the host area of this page.
   useEffect(() => {
     const el = host.current;
-    if (!el || isUnloaded) {
+    if (!el || isUnloaded || (svc.id === "web" && !webReady)) {
       api.ytHide().catch(() => {});
       return;
     }
@@ -54,7 +80,7 @@ export function Streaming() {
     const place = () => {
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => {
-        if (getState().cinema || getState().fullPlayer || shield) {
+        if (getState().cinema || getState().fullPlayer || getState().quick || shield) {
           if (last !== "hidden") api.ytHide().catch(() => {});
           last = "hidden";
           return;
@@ -97,7 +123,7 @@ export function Streaming() {
       window.clearInterval(iv);
       api.ytHide().catch(() => {});
     };
-  }, [cinema, fullPlayer, shield, themeId, svc.id, isUnloaded]);
+  }, [cinema, fullPlayer, quick, shield, themeId, svc.id, isUnloaded, webReady]);
 
   // hide the service's own player bar while DriftKord's player bar is in charge (re-sent after page loads)
   useEffect(() => {
@@ -154,6 +180,12 @@ export function Streaming() {
           <IconButton icon="refresh" title="Reload" size={15} onClick={() => ctl("reload")} />
           <IconButton icon={isYt ? "youtube" : "home"} title={`${svc.name} home`} size={16} onClick={() => { reopen(); api.ytOpen(undefined, svc.id).catch((e) => toast(String(e))); }} />
         </div>
+        {svc.id === "web" && webUrl && (
+          <form className="web-addr" onSubmit={(e) => { e.preventDefault(); goWeb(webDraft); }}>
+            <input value={webDraft} onChange={(e) => setWebDraft(e.target.value)} placeholder="https://…" aria-label="Website address" spellCheck={false} />
+            <button className="btn small" type="submit">Go</button>
+          </form>
+        )}
         {current && (
           <div className="yt-now-chip" title={`${current.title} — ${current.artist}`}>
             {current.artUrl && <img src={current.artUrl} alt="" />}
@@ -167,16 +199,18 @@ export function Streaming() {
         <span title={`Use DriftKord's player bar and hide ${svc.name}'s own play/pause bar`}><Toggle on={integrated} onChange={(v) => setState({ ytIntegrated: v })} label="DriftKord controls" /></span>
         {isYt ? (
           <>
-            <span title="Play YouTube Music and Vivaldi Radio through DriftKord's audio engine: EQ, Time-Machine, stems, soundstage, crossfeed, ducking and your chosen output device"><Toggle on={routed} onChange={(v) => setState({ ytRouteEngine: v })} label="Route through DriftKord" /></span>
+            <span title="Play YouTube Music through DriftKord's audio engine: EQ, Time-Machine, stems, soundstage, crossfeed, ducking and your chosen output device"><Toggle on={routed} onChange={(v) => setState({ ytRouteEngine: v })} label="Route through DriftKord" /></span>
             <button className={`btn small shield-badge ${showShield ? "on" : ""}`} onClick={() => setShowShield(!showShield)} title="Ad & tracker shield details">
               🛡 {ad.blocked.toLocaleString()}
             </button>
           </>
         ) : svc.routable ? (
           <>
-            <span title="Play radio through DriftKord's audio engine (EQ, DSP, output device) when the station allows it"><Toggle on={routed} onChange={(v) => setState({ ytRouteEngine: v })} label="Route through DriftKord" /></span>
+            <span title={`Play ${svc.id === "vivaldi" ? "radio" : svc.name} through DriftKord's audio engine (EQ, DSP, output device)${svc.id === "vivaldi" ? " when the station allows it" : ""}`}><Toggle on={routed} onChange={(v) => setState({ ytRouteEngine: v })} label="Route through DriftKord" /></span>
             {reported?.routeBlocked
-              ? <span className="sp-badge warn" title="This station's server doesn't allow its stream to be processed, so it plays directly (no EQ). Most other stations work.">Direct · this station blocks EQ</span>
+              ? svc.id === "vivaldi"
+                ? <span className="sp-badge warn" title="This station's server doesn't allow its stream to be processed, so it plays directly (no EQ). Most other stations work.">Direct · this station blocks EQ</span>
+                : <span className="sp-badge warn" title={`${svc.id === "web" ? "This site" : svc.name} protects this audio or its server doesn't allow it to be processed, so it plays directly (no EQ).`}>Direct · no EQ {svc.id === "web" ? "on this site" : "for this track"}</span>
               : reported?.routed ? <span className="sp-badge ok" title="The station plays through DriftKord's engine: EQ, Time-Machine, crossfeed and your output device apply">EQ &amp; DSP on</span> : null}
           </>
         ) : (
@@ -206,6 +240,18 @@ export function Streaming() {
             <li>The embedded page has no access to DriftKord's commands or your files.</li>
           </ul>
         </Panel>
+      ) : needsSite ? (
+        <div className="yt-host">
+          <form className="yt-host-placeholder web-start" onSubmit={(e) => { e.preventDefault(); goWeb(webDraft); }}>
+            <span className="stream-dot big" style={{ ["--svc" as string]: svc.color }} />
+            <strong>Play any website through DriftKord</strong>
+            <span className="muted small">Paste the address of a music site, radio station or player. If its audio isn't DRM-protected, it plays through DriftKord's EQ, DSP and output device.</span>
+            <div className="web-addr">
+              <input autoFocus value={webDraft} onChange={(e) => setWebDraft(e.target.value)} placeholder="https://example.com" aria-label="Website address" spellCheck={false} />
+              <button className="btn primary" type="submit">Open</button>
+            </div>
+          </form>
+        </div>
       ) : isUnloaded ? (
         <div className="yt-host">
           <div className="yt-host-placeholder">
@@ -512,6 +558,22 @@ export function Settings() {
 }
 
 // ================================================================== Theme gallery
+/** Appearance: show the current theme as designed, or its dark / light version (remembered per theme). */
+function TonePicker({ themeId }: { themeId: string }) {
+  const tone = useSyncExternalStore(subscribeTone, () => themeTone(themeId));
+  const own = isLightPalette(themeById(themeId).c) ? "Light" : "Dark";
+  return (
+    <div className="tone-pick" title="Dark or light version of this theme; your choice is remembered for each theme">
+      <span className="muted">Appearance</span>
+      <Segmented value={tone} onChange={(v) => setThemeTone(themeId, v as Tone)} options={[
+        { value: "default", label: `As designed (${own})` },
+        { value: "dark", label: "Dark" },
+        { value: "light", label: "Light" },
+      ]} />
+    </div>
+  );
+}
+
 export function Themes() {
   const themeId = useStore((s) => s.themeId);
   const custom = useStore((s) => s.customTheme);
@@ -531,6 +593,7 @@ export function Themes() {
       <div className="toolbar">
         <h2 className="view-title">Themes <span className="muted">· {THEMES.length} full-UI transformations</span></h2>
         <button className="btn" onClick={() => pick(THEMES[Math.floor(Math.random() * THEMES.length)].id)}>Surprise me</button>
+        <TonePicker themeId={themeId} />
       </div>
       <AdaptivePanel />
       <div className="cat-tabs">

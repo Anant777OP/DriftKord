@@ -44,11 +44,21 @@ You need Windows 10 (version 1809 or later) or Windows 11, 64-bit. Windows 11 al
 
 - **It sounds exactly like the file.** WASAPI Exclusive and native ASIO switch your DAC to each track's own sample rate and bit depth. With DSP off, a **BIT-PERFECT** badge confirms that nothing touched the signal.
 - **Everything is in one player.** Your FLAC/DSD library, Dolby Atmos files, and YouTube Music, Spotify, Apple Music, TIDAL and Amazon Music all share one queue, one player bar, the same lyrics and the same visualizers.
-- **It looks the way you want.** 57 themes change the whole interface (layout, controls, window chrome, fonts and motion), not just the colours. A Vivaldi-style Custom theme lets you change every element yourself.
+- **It looks the way you want.** 63 themes change the whole interface (layout, controls, window chrome, fonts and motion), not just the colours. A Vivaldi-style Custom theme lets you change every element yourself.
 
 ---
 
 ## Features
+
+### New in 2.0
+- **Home:** pick up where you left off, one-tap mixes, recent albums and your last 7 days.
+- **Quick search (Ctrl+K):** songs, albums, artists, playlists, pages, themes and actions from one box.
+- **Sound Lab:** bass, clarity, width, night mode and a volume leveler in plain sliders, with one-tap presets and a limiter that prevents clipping.
+- **Sound scenes:** save every sound setting under one name, and have it switch on by itself for a chosen output device.
+- **Waveform** in Now Playing, with an **A–B loop** and **bookmarks** for each song.
+- **Your listening:** time, top songs, artists and albums, and when you listen. Kept only on your PC, and you can switch it off or erase it.
+- **SoundCloud, Bandcamp and your own website** in Streaming, through DriftKord's engine where the audio isn't protected.
+- **Undo for the queue (Ctrl+Z)** and a list of all shortcuts (**?**).
 
 ### Playback engine (Rust)
 - **Outputs:** WASAPI Exclusive (bit-perfect, automatic sample-rate and bit-depth switching), WASAPI Shared, and **native ASIO**. The ASIO host loads your DAC's driver directly, so no SDK is needed.
@@ -112,6 +122,7 @@ You need Windows 10 (version 1809 or later) or Windows 11, 64-bit. Windows 11 al
 
 ### Look and feel
 - **63 themes in 13 families:** DriftKord (the default, Black and White), Liquid (a flowing silk background in six colours), Gaming, Zen & Nature, Audiophile Hi-Fi, Synthwave, Minimalist, Cosmic & Sci-Fi, Brutalist, Luxury, Seasonal, Retro OS and Mobile OS.
+- **Dark or light version of any theme** (Appearance on the Themes page), remembered per theme.
 - **Custom theme:** a Vivaldi-style editor covering layout, navigation, controls, every colour, fonts, density, backgrounds and lyrics, with undo and redo.
 - **Mods:** your own `.css` files, `.js` scripts (opt-in) and shareable theme presets.
 - **Adaptive colours** taken from the album art.
@@ -175,7 +186,7 @@ DriftKord/
 - **FFmpeg** is optional. It's only needed for TrueHD, DTS, WavPack, Opus and TTA, for example via `winget install ffmpeg`. DriftKord finds it automatically.
 - **Route through DriftKord** works for YouTube Music and Vivaldi Radio. Radio stations whose servers don't allow their stream to be processed play directly, without EQ.
 - **Lite Mode** can't reliably go below about 50 MB, because the Windows WebView2 runtime needs part of that memory.
-- **Updates** come from this repository's GitHub releases. Each release needs a higher version tag (e.g. `v1.5.0`) and a `DriftKord-Setup.exe` asset.
+- **Updates** come from this repository's GitHub releases. Each release needs a higher version tag (e.g. `v2.0.0`) and a `DriftKord-Setup.exe` asset.
 - **YouTube** ad blocking depends on YouTube's site, which changes often. Check YouTube's terms for your region.
 
 ## Privacy

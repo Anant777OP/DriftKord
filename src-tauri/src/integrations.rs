@@ -321,6 +321,8 @@ impl Integrations {
             "apple" => Some("music.apple.com"),
             "tidal" => Some("tidal.com"),
             "amazon" => Some("music.amazon.com"),
+            "bandcamp" => Some("bandcamp.com"),
+            "soundcloud" => Some("soundcloud.com"),
             _ => None,
         };
         let mut info = serde_json::json!({

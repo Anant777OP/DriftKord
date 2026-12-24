@@ -19,18 +19,21 @@ function pagePatch(view: ViewId | "all"): Partial<DspParams> {
   const era = { era: d.era, eraAmount: d.eraAmount };
   const stems = { stems: d.stems };
   const stage = { stageEnabled: d.stageEnabled, speakers: d.speakers, room: d.room };
+  const lab = { enhance: d.enhance };
   switch (view) {
+    case "lab": return lab;
     case "eq": return eq;
     case "timemachine": return era;
     case "stems": return stems;
     case "soundstage": return stage;
-    default: return { ...eq, ...era, ...stems, ...stage, mono: d.mono, speed: d.speed, preservePitch: d.preservePitch };
+    default: return { ...lab, ...eq, ...era, ...stems, ...stage, mono: d.mono, speed: d.speed, preservePitch: d.preservePitch };
   }
 }
 
 function changed(view: string, dsp: DspParams): boolean {
   const d = defaultDsp();
   switch (view) {
+    case "lab": return dsp.enhance.on;
     case "eq": return dsp.eqEnabled || dsp.crossfeed !== d.crossfeed || dsp.replaygain !== d.replaygain || dsp.rgPreampDb !== d.rgPreampDb;
     case "timemachine": return dsp.era !== d.era;
     case "stems": return JSON.stringify(dsp.stems) !== JSON.stringify(d.stems);

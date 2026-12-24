@@ -888,7 +888,9 @@ impl Engine {
             } else if i.lossless {
                 sp.push(format!("{} {}-bit / {}", i.codec, i.bits, khz(i.sample_rate)));
             } else {
-                sp.push(format!("{} (lossy) / {}", i.codec, khz(i.sample_rate)));
+                // a web stream arrives already decoded: its real format is read by the page script
+                let web = i.codec == *crate::decoder::STREAM_LABEL.lock();
+                sp.push(if web { format!("{} stream / {}", i.codec, khz(i.sample_rate)) } else { format!("{} (lossy) / {}", i.codec, khz(i.sample_rate)) });
             }
             let g = rg_gain(c, &p.dsp.params);
             if (g - 1.0).abs() > 1e-4 {

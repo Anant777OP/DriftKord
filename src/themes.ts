@@ -243,7 +243,7 @@ export const THEMES: Theme[] = [
       id: "obsidian-oled", name: "Obsidian OLED", layout: "floating-dock", control: "fader", chrome: "minimal", surface: "none",
       icon: "hairline", particles: "none", motion: "smooth", radius: 14,
       fonts: { display: "Manrope", body: "Manrope", mono: "JetBrains Mono" },
-      c: { bg: "#000000", bg2: "#050505", panel: "#0a0a0a", panel2: "#111111", text: "#f5f5f5", muted: "#6b6b6b", accent: "#ffffff", accent2: "#9a9a9a", border: "rgba(255,255,255,.07)", glow: "#ffffff" },
+      c: { bg: "#000000", bg2: "#050505", panel: "#0a0a0a", panel2: "#111111", text: "#f5f5f5", muted: "#a6a6a6", accent: "#ffffff", accent2: "#c4c4c4", border: "rgba(255,255,255,.12)", glow: "#ffffff" },
       viz: "glow", blurb: "True-black pixels off, white-only accents.",
     },
     {
@@ -551,7 +551,107 @@ function relLum(hex: string): number {
   return 0.2126 * ch((n >> 16) & 255) + 0.7152 * ch((n >> 8) & 255) + 0.0722 * ch(n & 255);
 }
 
+// ---- dark / light version of any theme ("Appearance" on the Themes page, remembered per theme)
+export type Tone = "default" | "dark" | "light";
+type RGBA = { r: number; g: number; b: number; a: number };
+function parseCol(s: string): RGBA | null {
+  s = s.trim();
+  let m = /^#([0-9a-f]{3})$/i.exec(s);
+  if (m) { const [r, g, b] = [...m[1]].map((c) => parseInt(c + c, 16)); return { r, g, b, a: 1 }; }
+  m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(s);
+  if (m) { const n = parseInt(m[1], 16); return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255, a: m[2] ? parseInt(m[2], 16) / 255 : 1 }; }
+  m = /^rgba?\(([^)]+)\)$/i.exec(s);
+  if (m) { const v = m[1].split(/[\s,/]+/).filter(Boolean).map(Number); return { r: v[0], g: v[1], b: v[2], a: v[3] ?? 1 }; }
+  return null;
+}
+function toHsl({ r, g, b }: RGBA): [number, number, number] {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2;
+  if (mx === mn) return [0, 0, l];
+  const d = mx - mn, s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+  const h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h / 6, s, l];
+}
+function hsl(h: number, s: number, l: number, a = 1): string {
+  const k = (n: number) => (n + h * 12) % 12, q = s * Math.min(l, 1 - l);
+  const f = (n: number) => Math.round(255 * (l - q * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))));
+  const hex = (v: number) => v.toString(16).padStart(2, "0");
+  return a >= 0.999 ? `#${hex(f(0))}${hex(f(8))}${hex(f(4))}` : `rgba(${f(0)},${f(8)},${f(4)},${+a.toFixed(3)})`;
+}
+/** Same hue, new lightness (saturation capped), keeping the colour's own transparency. */
+function relight(c: string, l: number, maxS = 1, a?: number): string {
+  const p = parseCol(c);
+  if (!p) return c;
+  const [h, s] = toHsl(p);
+  return hsl(h, Math.min(s, maxS), l, a ?? p.a);
+}
+function lightness(c: string): number { const p = parseCol(c); return p ? toHsl(p)[2] : 0.5; }
+/** Keep an accent readable on the new background: lift it on dark, deepen it on light. */
+function fitAccent(c: string, dark: boolean): string {
+  const p = parseCol(c);
+  if (!p) return c;
+  const [h, s, l] = toHsl(p);
+  // black / white / grey accents become ink on light and white on dark (like DriftKord White / Black)
+  if (s < 0.08) return dark ? (l < 0.8 ? hsl(h, s, 0.94) : c) : (l > 0.2 ? hsl(h, s, 0.08) : c);
+  if (dark) return l < 0.58 ? hsl(h, s, Math.max(l, 0.62)) : c;
+  return l > 0.5 ? hsl(h, Math.min(1, s * 1.05), Math.min(l, 0.42)) : c;
+}
+export function isLightPalette(c: Palette): boolean {
+  const p = parseCol(c.bg);
+  return !!p && toHsl(p)[2] > 0.55;
+}
+/** A complete dark (or light) palette made from a theme's own colours. */
+export function flipPalette(c: Palette, dark: boolean): Palette {
+  const accent = fitAccent(c.accent, dark), accent2 = fitAccent(c.accent2, dark);
+  if (dark) {
+    return {
+      bg: relight(c.bg, 0.065, 0.28, 1), bg2: relight(c.bg2, 0.095, 0.28, 1),
+      panel: relight(c.panel, 0.115, 0.22), panel2: "rgba(255,255,255,.07)",
+      text: relight(c.text, 0.93, 0.15, 1), muted: relight(c.muted, Math.max(0.66, 1 - lightness(c.muted)), 0.14, 1),
+      accent, accent2, border: "rgba(255,255,255,.13)", glow: accent,
+    };
+  }
+  return {
+    bg: relight(c.bg, 0.955, 0.35, 1), bg2: relight(c.bg2, 0.925, 0.35, 1),
+    panel: relight(c.panel, 0.99, 0.3, Math.max(parseCol(c.panel)?.a ?? 1, 0.88)), panel2: "rgba(0,0,0,.05)",
+    text: relight(c.text, 0.11, 0.2, 1), muted: relight(c.muted, Math.min(0.42, 1 - lightness(c.muted)), 0.16, 1),
+    accent, accent2, border: "rgba(0,0,0,.13)", glow: accent,
+  };
+}
+/** Hand-tuned opposites for themes that imitate a real system look. */
+const CURATED: Record<string, Partial<Record<"dark" | "light", Palette>>> = {
+  "driftkord-black": { light: { bg: "#ffffff", bg2: "#f5f5f5", panel: "#fafafa", panel2: "rgba(0,0,0,.045)", text: "#0b0b0b", muted: "#707070", accent: "#0b0b0b", accent2: "#4d4d4d", border: "rgba(0,0,0,.11)", glow: "#000000" } },
+  "driftkord-white": { dark: { bg: "#000000", bg2: "#070707", panel: "#0c0c0c", panel2: "rgba(255,255,255,.055)", text: "#f4f4f4", muted: "#8b8b8b", accent: "#ffffff", accent2: "#b9b9b9", border: "rgba(255,255,255,.11)", glow: "#ffffff" } },
+  ios: { dark: { bg: "#000000", bg2: "#000000", panel: "#1c1c1e", panel2: "rgba(118,118,128,.24)", text: "#ffffff", muted: "#8e8e93", accent: "#0a84ff", accent2: "#30d158", border: "rgba(84,84,88,.65)", glow: "#0a84ff" } },
+};
+const TONE_KEY = "dkTone";
+function toneMap(): Record<string, Tone> {
+  try { return JSON.parse(localStorage.getItem(TONE_KEY) || "{}"); } catch { return {}; }
+}
+const toneSubs = new Set<() => void>();
+export function subscribeTone(f: () => void) { toneSubs.add(f); return () => { toneSubs.delete(f); }; }
+export function themeTone(id: string): Tone { return toneMap()[id] ?? "default"; }
+/** Choose Dark, Light or the theme's own look for one theme; applies at once if it's the active theme. */
+export function setThemeTone(id: string, tone: Tone) {
+  const m = toneMap();
+  if (tone === "default") delete m[id]; else m[id] = tone;
+  localStorage.setItem(TONE_KEY, JSON.stringify(m));
+  if (currentBase && currentBase.id === id) applyTheme(currentBase);
+  toneSubs.forEach((f) => f());
+}
+/** The theme as it will be shown, with its Appearance choice applied. */
+function withTone(t: Theme): { t: Theme; flipped: "" | "dark" | "light" } {
+  const tone = themeTone(t.id);
+  if (tone === "default") return { t, flipped: "" };
+  const light = isLightPalette(t.c);
+  if ((tone === "dark") !== light) return { t, flipped: "" }; // already that way
+  const dark = tone === "dark";
+  const c = CURATED[t.id]?.[tone] ?? flipPalette(t.c, dark);
+  return { t: { ...t, c }, flipped: tone };
+}
+
 // ---- adaptive palette layer (album-art colours on top of the active theme)
+let currentBase: Theme | null = null;
 let current: Theme | null = null;
 let override: Partial<Palette> | null = null;
 
@@ -580,7 +680,9 @@ export function setPaletteOverride(o: Partial<Palette> | null) {
   document.documentElement.classList.toggle("adaptive-on", !!override);
 }
 
-export function applyTheme(t: Theme) {
+export function applyTheme(base: Theme) {
+  currentBase = base;
+  const { t, flipped } = withTone(base);
   loadFonts(t);
   current = t;
   const root = document.documentElement;
@@ -616,6 +718,7 @@ export function applyTheme(t: Theme) {
     `layout-${t.layout}`, `control-${t.control}`, `chrome-${t.chrome}`, `surface-${t.surface}`,
     `icon-${t.icon}`, `motion-${t.motion}`, `shadow-${t.shadow}`, t.uppercase ? "upper" : "", `theme-${t.id}`,
     override ? "adaptive-on" : "",
+    flipped ? `tone-flipped tone-${flipped}` : "",
     root.classList.contains("hud-window") ? "hud-window" : "",
   ].join(" ");
 }

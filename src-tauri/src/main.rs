@@ -178,6 +178,8 @@ fn set_frame_rate(s: State<AppState>, fps: u32) {
 // ============================================================================================
 
 /// Folders asked for while a scan was already running; scanned right after it.
+/// Set by Rescan: the next scan also prunes missing loose files outside the library folders.
+static FULL_RESCAN: AtomicBool = AtomicBool::new(false);
 static PENDING_SCAN: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(Vec::new());
 
 fn spawn_scan(app: AppHandle, lib: Arc<Library>, roots: Vec<String>) {
@@ -197,7 +199,8 @@ fn spawn_scan(app: AppHandle, lib: Arc<Library>, roots: Vec<String>) {
         let a = app.clone();
         let mut roots = roots;
         loop {
-            let _ = lib.scan(&roots, |p| {
+            let full = FULL_RESCAN.swap(false, Ordering::SeqCst);
+            let _ = lib.scan(&roots, full, |p| {
                 let _ = a.emit("scan-progress", p);
             });
             let mut pending = PENDING_SCAN.lock();
@@ -274,6 +277,7 @@ fn library_remove_folder(app: AppHandle, s: State<AppState>, path: String) -> R<
 #[tauri::command]
 async fn library_rescan(app: AppHandle, s: State<'_, AppState>) -> R<()> {
     let roots = s.lib.folders()?;
+    FULL_RESCAN.store(true, Ordering::SeqCst);
     spawn_scan(app, s.lib.clone(), roots);
     Ok(())
 }
@@ -332,9 +336,18 @@ async fn import_paths(app: AppHandle, s: State<'_, AppState>, paths: Vec<String>
 
 /// Artist biography (MusicBrainz + Wikipedia). Cached for two weeks (misses for two days).
 #[tauri::command]
-async fn artist_bio(s: State<'_, AppState>, artist: String, refresh: Option<bool>) -> R<bio::ArtistBio> {
+async fn artist_bio(s: State<'_, AppState>, artist: String, refresh: Option<bool>, pick: Option<String>) -> R<bio::ArtistBio> {
     let name = bio::primary_artist(&artist);
     let key = format!("bio:{}", name.to_lowercase());
+    // the artist the user chose for this name ("Wrong artist?"), remembered; an empty pick clears it
+    let pick_key = format!("bioPick:{}", name.to_lowercase());
+    let refresh = if let Some(p) = &pick {
+        let _ = s.lib.set_setting(&pick_key, p);
+        Some(true)
+    } else {
+        refresh
+    };
+    let picked = s.lib.get_setting(&pick_key).filter(|p| !p.is_empty());
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     if !refresh.unwrap_or(false) {
         if let Some(b) = s.lib.get_setting(&key).and_then(|j| serde_json::from_str::<bio::ArtistBio>(&j).ok()) {
@@ -345,12 +358,20 @@ async fn artist_bio(s: State<'_, AppState>, artist: String, refresh: Option<bool
             }
         }
     }
-    let b = tauri::async_runtime::spawn_blocking(move || bio::lookup(&artist)).await.map_err(|e| e.to_string())?;
-    // don't remember a failure caused by being offline (nothing at all came back)
-    if b.found || b.musicbrainz_url.is_some() || b.fetched_at > 0 {
+    let was_picked = picked.is_some();
+    let b = tauri::async_runtime::spawn_blocking(move || bio::lookup(&artist, picked.as_deref())).await.map_err(|e| e.to_string())?;
+    // don't remember a failure caused by being offline (nothing at all came back), nor a chosen
+    // artist that couldn't be fetched (MusicBrainz busy): the next look tries again
+    if (b.found || b.musicbrainz_url.is_some() || b.fetched_at > 0) && !(was_picked && !b.found) {
         let _ = s.lib.set_setting(&key, &serde_json::to_string(&b).unwrap_or_default());
     }
     Ok(b)
+}
+
+/// Artists matching a name, so the user can pick the right one for the biography.
+#[tauri::command]
+async fn artist_candidates(artist: String) -> Vec<bio::Candidate> {
+    tauri::async_runtime::spawn_blocking(move || bio::candidates(&artist)).await.unwrap_or_default()
 }
 
 // ---- library tools
@@ -484,6 +505,48 @@ async fn analyze_track(s: State<'_, AppState>, id: i64) -> R<analysis::TrackAnal
 #[tauri::command]
 fn record_play(s: State<AppState>, id: i64) -> R<()> {
     s.lib.record_play(id)
+}
+
+#[tauri::command]
+async fn history_start(s: State<'_, AppState>, entry: library::PlayEntry) -> R<i64> {
+    s.lib.history_start(&entry)
+}
+
+#[tauri::command]
+async fn history_update(s: State<'_, AppState>, id: i64, secs: i64) -> R<()> {
+    s.lib.history_update(id, secs)
+}
+
+#[tauri::command]
+async fn history_since(s: State<'_, AppState>, since: i64) -> R<Vec<library::PlayEntry>> {
+    s.lib.history_since(since)
+}
+
+#[tauri::command]
+async fn history_clear(s: State<'_, AppState>) -> R<()> {
+    s.lib.history_clear()
+}
+
+/// Waveform overview of a song (320 bars, 0–255); computed once, then remembered.
+#[tauri::command]
+async fn track_waveform(s: State<'_, AppState>, path: String) -> R<Vec<u8>> {
+    let lib = s.lib.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mtime = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        if let Some(w) = lib.waveform(&path, mtime) {
+            return Ok(w);
+        }
+        let w = analysis::waveform(std::path::Path::new(&path), 320)?;
+        let _ = lib.save_waveform(&path, mtime, &w);
+        Ok(w)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -858,7 +921,13 @@ async fn yt_show_at(app: AppHandle, service: Option<String>, x: f64, y: f64, w: 
 async fn yt_route(app: AppHandle, s: State<'_, AppState>, on: bool, service: Option<String>) -> R<()> {
     let svc = service.unwrap_or_else(|| "youtube".into());
     if on {
-        *decoder::STREAM_LABEL.lock() = if svc == "vivaldi" { "Vivaldi Radio".into() } else { "YouTube Music".into() };
+        *decoder::STREAM_LABEL.lock() = match svc.as_str() {
+            "vivaldi" => "Vivaldi Radio".into(),
+            "bandcamp" => "Bandcamp".into(),
+            "soundcloud" => "SoundCloud".into(),
+            "web" => youtube::web_host(),
+            _ => "YouTube Music".into(),
+        };
         let buf = decoder::StreamBuf::new();
         *youtube::STREAM.lock() = Some(buf.clone());
         s.engine.play_stream(buf);
@@ -885,6 +954,12 @@ async fn yt_hide(app: AppHandle) -> R<()> {
 #[tauri::command]
 async fn yt_open(app: AppHandle, url: Option<String>, service: Option<String>) -> R<()> {
     youtube::open(&app, service.as_deref().unwrap_or("youtube"), url)
+}
+
+/// Load "Your website" unless it is already open (never reloads it).
+#[tauri::command]
+async fn web_restore(app: AppHandle, url: String) -> R<()> {
+    youtube::restore_web(&app, &url)
 }
 
 /// Close a streaming service's embedded view to free memory (sign-in is kept).
@@ -1110,6 +1185,7 @@ fn main() {
             save_data_file,
             video_quality,
             artist_bio,
+            artist_candidates,
             dlna_play,
             dlna_control,
             dlna_status,
@@ -1142,6 +1218,11 @@ fn main() {
             analyze_library,
             analyze_track,
             record_play,
+            history_start,
+            history_update,
+            history_since,
+            history_clear,
+            track_waveform,
             set_rating,
             playlists_list,
             playlist_create,
@@ -1205,6 +1286,7 @@ fn main() {
             discord_clear,
             discord_test,
             stream_close,
+            web_restore,
             stream_loaded,
             adblock_stats,
             get_focus_config,

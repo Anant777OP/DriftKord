@@ -10,6 +10,22 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
+/// One listened song (library or streaming) in the listening history.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayEntry {
+    /// unix seconds
+    pub at: i64,
+    /// seconds actually listened to
+    pub secs: i64,
+    pub track_id: Option<i64>,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    /// "local" or a streaming service id
+    pub source: String,
+}
+
 pub struct Library {
     pub conn: Mutex<Connection>,
 }
@@ -257,6 +273,16 @@ impl Library {
             );
             CREATE INDEX IF NOT EXISTS idx_pl_items ON playlist_items(playlist_id, position);
             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS plays (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                at INTEGER NOT NULL,
+                secs INTEGER NOT NULL DEFAULT 0,
+                track_id INTEGER,
+                title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL DEFAULT '',
+                source TEXT NOT NULL DEFAULT 'local'
+            );
+            CREATE INDEX IF NOT EXISTS idx_plays_at ON plays(at);
+            CREATE TABLE IF NOT EXISTS waveforms (path TEXT PRIMARY KEY, mtime INTEGER NOT NULL, peaks BLOB NOT NULL);
             "#,
         )
         .map_err(e)?;
@@ -313,7 +339,9 @@ impl Library {
     // ---- scanning ------------------------------------------------------------------------
 
     /// Scan all watched folders (or a specific list), upserting changed files and pruning missing ones.
-    pub fn scan(&self, roots: &[String], mut progress: impl FnMut(ScanProgress)) -> Result<(usize, usize), String> {
+    /// `prune_loose`: also drop missing tracks that live outside every library folder (full rescan).
+    pub fn scan(&self, roots: &[String], prune_loose: bool, mut progress: impl FnMut(ScanProgress)) -> Result<(usize, usize), String> {
+        let all_roots = self.folders().unwrap_or_default();
         let mut files = Vec::new();
         let mut images = Vec::new();
         for root in roots {
@@ -407,10 +435,25 @@ impl Library {
                     removed += 1;
                 }
             }
+            // folders on a drive that can't be reached right now (unplugged, offline share) are left alone,
+            // so their ratings and play counts survive until the drive is back
+            let norm = |x: &str| x.replace('/', "\\").trim_end_matches('\\').to_lowercase();
+            let live_roots: Vec<String> = roots.iter().filter(|r| Path::new(r.as_str()).is_dir() || drive_present(r)).map(|r| norm(r) + "\\").collect();
+            let all_roots: Vec<String> = all_roots.iter().map(|r| norm(r) + "\\").collect();
             for (p, _) in existing.iter() {
-                let under_root = roots.iter().any(|r| p.starts_with(r.as_str()));
-                if under_root && !seen.contains(p) && !Path::new(p).exists() {
-                    if c.execute("DELETE FROM tracks WHERE path = ?1", params![p]).is_ok() {
+                if seen.contains(p) {
+                    continue;
+                }
+                let base = p.split_once('?').map(|(b, _)| b).unwrap_or(p);
+                let lp = norm(base);
+                let under_root = live_roots.iter().any(|r| lp.starts_with(r.as_str()));
+                // loose files (drag & drop, "Open with") outside every library folder: checked on a full
+                // rescan, as long as their drive is present
+                let loose = prune_loose
+                    && !all_roots.iter().any(|r| lp.starts_with(r.as_str()))
+                    && drive_present(base);
+                if (under_root || loose) && !Path::new(base).exists() {
+                    if c.execute("DELETE FROM tracks WHERE path = ?1", params![p]).unwrap_or(0) > 0 {
                         removed += 1;
                     }
                 }
@@ -579,6 +622,54 @@ impl Library {
             .map_err(e)
     }
 
+    /// Start a listening-history entry; its length grows through `history_update` while it plays.
+    pub fn history_start(&self, p: &PlayEntry) -> Result<i64, String> {
+        let c = self.conn.lock();
+        c.execute(
+            "INSERT INTO plays(at, secs, track_id, title, artist, album, source) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            params![p.at, p.secs, p.track_id, p.title, p.artist, p.album, p.source],
+        )
+        .map_err(e)?;
+        Ok(c.last_insert_rowid())
+    }
+
+    pub fn history_update(&self, id: i64, secs: i64) -> Result<(), String> {
+        self.conn.lock().execute("UPDATE plays SET secs = ?2 WHERE id = ?1", params![id, secs]).map(|_| ()).map_err(e)
+    }
+
+    pub fn history_since(&self, since: i64) -> Result<Vec<PlayEntry>, String> {
+        let c = self.conn.lock();
+        let mut st = c.prepare("SELECT at, secs, track_id, title, artist, album, source FROM plays WHERE at >= ?1 ORDER BY at").map_err(e)?;
+        let rows = st
+            .query_map(params![since], |r| {
+                Ok(PlayEntry { at: r.get(0)?, secs: r.get(1)?, track_id: r.get(2)?, title: r.get(3)?, artist: r.get(4)?, album: r.get(5)?, source: r.get(6)? })
+            })
+            .map_err(e)?;
+        Ok(rows.filter_map(Result::ok).collect())
+    }
+
+    pub fn history_clear(&self) -> Result<(), String> {
+        self.conn.lock().execute("DELETE FROM plays", []).map(|_| ()).map_err(e)
+    }
+
+    /// Saved waveform overview of a file, if the file hasn't changed since.
+    pub fn waveform(&self, path: &str, mtime: i64) -> Option<Vec<u8>> {
+        self.conn
+            .lock()
+            .query_row("SELECT peaks FROM waveforms WHERE path = ?1 AND mtime = ?2", params![path, mtime], |r| r.get(0))
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn save_waveform(&self, path: &str, mtime: i64, peaks: &[u8]) -> Result<(), String> {
+        self.conn
+            .lock()
+            .execute("INSERT OR REPLACE INTO waveforms(path, mtime, peaks) VALUES(?1,?2,?3)", params![path, mtime, peaks])
+            .map(|_| ())
+            .map_err(e)
+    }
+
     pub fn set_rating(&self, id: i64, rating: i64) -> Result<(), String> {
         self.conn
             .lock()
@@ -652,5 +743,14 @@ impl Library {
             .map_err(e)?;
         }
         tx.commit().map_err(e)
+    }
+}
+
+/// True when the drive (or network share) holding `path` is reachable.
+fn drive_present(path: &str) -> bool {
+    let p = Path::new(path);
+    match p.components().next() {
+        Some(std::path::Component::Prefix(pre)) => Path::new(&format!("{}\\", pre.as_os_str().to_string_lossy())).exists(),
+        _ => p.ancestors().last().map(|a| a.exists()).unwrap_or(false),
     }
 }

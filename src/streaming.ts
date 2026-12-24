@@ -1,7 +1,7 @@
 // Streaming services shown in the Streaming tab. YouTube Music is open (not DRM-protected), so it can
 // be routed through DriftKord's engine; the others protect their audio with DRM and play through
 // their own web player (DriftKord controls them, shows now-playing, lyrics and visualizers).
-import type { QueueItem, YtState } from "./api";
+import type { QueueItem, StreamQuality, YtState } from "./api";
 
 export interface StreamService {
   id: string;
@@ -22,6 +22,9 @@ export const SERVICES: StreamService[] = [
   { id: "apple", name: "Apple Music", short: "Apple", color: "#fa2d48", home: "https://music.apple.com/", drm: true, note: "Apple Music subscription" },
   { id: "tidal", name: "TIDAL", short: "TIDAL", color: "#33ffee", home: "https://listen.tidal.com/", drm: true, note: "TIDAL subscription" },
   { id: "amazon", name: "Amazon Music", short: "Amazon", color: "#25d1da", home: "https://music.amazon.com/", drm: true, note: "Amazon Music / Prime" },
+  { id: "bandcamp", name: "Bandcamp", short: "Bandcamp", color: "#1da0c3", home: "https://bandcamp.com/", drm: false, routable: true, note: "Buy and stream straight from artists · full DriftKord EQ & DSP" },
+  { id: "soundcloud", name: "SoundCloud", short: "SoundCloud", color: "#ff5500", home: "https://soundcloud.com/discover", drm: false, routable: true, note: "Free · full DriftKord EQ & DSP" },
+  { id: "web", name: "Your website", short: "Website", color: "#8f8cff", home: "", drm: false, routable: true, note: "Any site you choose · DriftKord EQ & DSP when its audio isn't protected" },
   { id: "vivaldi", name: "Vivaldi Radio", short: "Radio", color: "#ef3939", home: "https://radio.vivaldi.net/app/browse", drm: false, routable: true, note: "Free internet radio · DriftKord EQ & DSP where the station allows it" },
 ];
 
@@ -44,3 +47,14 @@ export function itemService(it?: QueueItem | null): string {
   if (v && v.startsWith("svc:")) return v.slice(4).split(":")[0];
   return "youtube";
 }
+
+/** "FLAC 24-bit / 96 kHz", "MP3 128 kbps", "TIDAL quality: MAX", or null when nothing is known. */
+export function qualityText(svc: string, q?: StreamQuality | null): string | null {
+  if (svc === "youtube") return "Opus / AAC";
+  if (q?.codec) {
+    const detail = [q.bits && q.lossless ? `${q.bits}-bit` : "", q.rate ? `${+(q.rate / 1000).toFixed(1)} kHz` : ""].filter(Boolean).join(" / ");
+    return [q.codec, q.kbps ? `${q.kbps} kbps` : detail].filter(Boolean).join(" ");
+  }
+  return q?.tier ? `${serviceById(svc).name} quality: ${q.tier}` : null;
+}
+export const isHiResStream = (q?: StreamQuality | null) => !!q?.lossless && ((q.bits ?? 0) > 16 || (q.rate ?? 0) > 48000);

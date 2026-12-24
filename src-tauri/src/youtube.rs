@@ -41,6 +41,81 @@ class DKCapture extends AudioWorkletProcessor {
 registerProcessor('dk-capture', DKCapture);
 "#;
 const WORKLET_PATH: &str = "/__driftkord__/capture.js";
+/// Unprotected audio files whose server doesn't let the page's script read them.
+const MEDIA_PATH: &str = "/__driftkord__/media?";
+const MEDIA_MAX: u64 = 150 * 1024 * 1024;
+
+/// Per-launch key that only the injected bridge knows, so page scripts can't use the media helper.
+fn media_token() -> &'static str {
+    static T: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        use std::hash::{BuildHasher, Hasher};
+        let r = || std::collections::hash_map::RandomState::new().build_hasher().finish();
+        format!("{:016x}{:016x}", r(), r())
+    })
+}
+
+fn public_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v) => {
+            let o = v.octets();
+            !(v.is_private() || v.is_loopback() || v.is_link_local() || v.is_unspecified() || v.is_broadcast() || v.is_multicast() || o[0] == 0 || (o[0] == 100 && (64..128).contains(&o[1])))
+        }
+        IpAddr::V6(v) => match v.to_ipv4_mapped() {
+            Some(m) => public_ip(IpAddr::V4(m)),
+            None => !(v.is_loopback() || v.is_unspecified() || v.is_multicast() || (v.segments()[0] & 0xfe00) == 0xfc00 || (v.segments()[0] & 0xffc0) == 0xfe80),
+        },
+    }
+}
+
+/// Download one finished audio file (never a live stream) the page is playing. No cookies are sent,
+/// only public https servers are contacted, and only audio is accepted.
+fn fetch_media(request: &str, referer: &str) -> Result<(String, Vec<u8>), String> {
+    use std::io::Read;
+    use std::net::ToSocketAddrs;
+    let url = tauri::Url::parse(request).map_err(|e| e.to_string())?;
+    let q = |k: &str| url.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.into_owned());
+    if q("k").as_deref() != Some(media_token()) {
+        return Err("not allowed".into());
+    }
+    let target = tauri::Url::parse(&q("u").ok_or("no address")?).map_err(|e| e.to_string())?;
+    if target.scheme() != "https" {
+        return Err("only https".into());
+    }
+    let agent = ureq::AgentBuilder::new()
+        .https_only(true)
+        .timeout_connect(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(90))
+        .resolver(|addr: &str| -> std::io::Result<Vec<std::net::SocketAddr>> {
+            let ok: Vec<_> = addr.to_socket_addrs()?.filter(|a| public_ip(a.ip())).collect();
+            if ok.is_empty() { Err(std::io::Error::other("not a public address")) } else { Ok(ok) }
+        })
+        .build();
+    let mut req = agent.get(target.as_str()).set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36");
+    if !referer.is_empty() {
+        req = req.set("Referer", referer);
+    }
+    let resp = req.call().map_err(|e| e.to_string())?;
+    let kind = resp.content_type().to_string();
+    if !(kind.starts_with("audio/") || kind.starts_with("video/") || kind == "application/ogg") {
+        return Err(format!("not audio: {kind}"));
+    }
+    let len: u64 = resp.header("Content-Length").and_then(|v| v.parse().ok()).ok_or("live stream")?;
+    if len > MEDIA_MAX {
+        return Err("too large".into());
+    }
+    let mut data = Vec::with_capacity(len as usize);
+    resp.into_reader().take(MEDIA_MAX).read_to_end(&mut data).map_err(|e| e.to_string())?;
+    Ok((kind, data))
+}
+
+/// COM pointers on their way through a worker thread; they are only ever used on the UI thread.
+struct UiOnly<T>(T);
+unsafe impl<T> Send for UiOnly<T> {}
+impl<T> UiOnly<T> {
+    fn get(&self) -> &T { &self.0 }
+}
 
 pub static BLOCKED: AtomicU64 = AtomicU64::new(0);
 /// Live audio buffer while YouTube Music is routed through DriftKord's engine.
@@ -160,8 +235,32 @@ pub static SERVICES: &[Service] = &[
         ],
         routable: false,
     },
+    Service { id: "bandcamp", label: "stream-bandcamp", home: "https://bandcamp.com/", hosts: &["bandcamp.com", "bcbits.com"], routable: true },
+    Service { id: "soundcloud", label: "stream-soundcloud", home: "https://soundcloud.com/discover", hosts: &["soundcloud.com", "sndcdn.com", "soundcloud.cloud"], routable: true },
+    // "Your website": any site the user enters; its hosts are decided at run time (WEB_HOST)
+    Service { id: "web", label: "stream-web", home: "about:blank", hosts: &[], routable: true },
     Service { id: "vivaldi", label: "stream-vivaldi", home: "https://radio.vivaldi.net/app/browse", hosts: &["radio.vivaldi.net", "vivaldi.net"], routable: true },
 ];
+
+/// The site chosen for "Your website" (host without www.) and the address it was opened with.
+static WEB_HOST: parking_lot::Mutex<String> = parking_lot::Mutex::new(String::new());
+static WEB_URL: parking_lot::Mutex<String> = parking_lot::Mutex::new(String::new());
+
+/// Name of the user's own site, for the engine's "now playing from" label.
+pub fn web_host() -> String {
+    let h = WEB_HOST.lock().clone();
+    if h.is_empty() { "Website".into() } else { h }
+}
+
+fn home_of(svc: &Service) -> String {
+    if svc.id == "web" {
+        let u = WEB_URL.lock().clone();
+        if !u.is_empty() {
+            return u;
+        }
+    }
+    svc.home.into()
+}
 
 fn service(id: &str) -> Result<&'static Service, String> {
     SERVICES.iter().find(|s| s.id == id).ok_or_else(|| format!("Unknown streaming service {id}"))
@@ -177,6 +276,10 @@ fn nav_ok(svc: &Service, u: &tauri::Url) -> bool {
         return true;
     }
     let h = u.host_str().unwrap_or("");
+    if svc.id == "web" {
+        let site = WEB_HOST.lock().clone();
+        return (!site.is_empty() && host_in(h, &[site.as_str()])) || host_in(h, &SIGN_IN);
+    }
     host_in(h, svc.hosts) || (svc.id != "youtube" && host_in(h, &SIGN_IN))
 }
 
@@ -222,9 +325,20 @@ fn ensure_embed(app: &AppHandle, svc: &'static Service, first_url: &tauri::Url) 
 /// Load a URL of a service in its embedded view (creating it if needed). Does not change visibility.
 pub fn open(app: &AppHandle, id: &str, url: Option<String>) -> Result<(), String> {
     let svc = service(id)?;
-    let target = url.unwrap_or_else(|| svc.home.into());
+    let target = url.unwrap_or_else(|| home_of(svc));
     let parsed = tauri::Url::parse(&target).map_err(|e| e.to_string())?;
-    let ok = if svc.id == "youtube" { allowed_url(&target) } else { parsed.scheme() == "https" && nav_ok(svc, &parsed) };
+    if svc.id == "web" {
+        // a new site for "Your website": it becomes the only place that view may go
+        if !matches!(parsed.scheme(), "https" | "http") || parsed.host_str().is_none() {
+            return Err("Enter a web address starting with https://".into());
+        }
+        let host = parsed.host_str().unwrap_or("").trim_start_matches("www.").to_string();
+        *WEB_HOST.lock() = host;
+        *WEB_URL.lock() = parsed.to_string();
+    }
+    let ok = if svc.id == "web" {
+        true
+    } else if svc.id == "youtube" { allowed_url(&target) } else { parsed.scheme() == "https" && nav_ok(svc, &parsed) };
     if !ok {
         return Err(format!("That address doesn't belong to {}", svc.id));
     }
@@ -235,11 +349,20 @@ pub fn open(app: &AppHandle, id: &str, url: Option<String>) -> Result<(), String
     Ok(())
 }
 
+/// Reopen "Your website" when the Streaming page is shown. A site that is already loaded is left
+/// exactly as it is, so changing page, tab or theme never interrupts what is playing there.
+pub fn restore_web(app: &AppHandle, url: &str) -> Result<(), String> {
+    if app.get_webview(service("web")?.label).is_some() && !WEB_URL.lock().is_empty() {
+        return Ok(());
+    }
+    open(app, "web", Some(url.to_string()))
+}
+
 /// Place a service's view over the Streaming page's content area (logical pixels) and show it;
 /// every other service view is parked out of sight.
 pub fn show_at(app: &AppHandle, id: &str, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
     let svc = service(id)?;
-    let home = tauri::Url::parse(svc.home).map_err(|e| e.to_string())?;
+    let home = tauri::Url::parse(&home_of(svc)).map_err(|e| e.to_string())?;
     let (v, _) = ensure_embed(app, svc, &home)?;
     for other in SERVICES.iter().filter(|s| s.id != svc.id) {
         park(app, other);
@@ -452,10 +575,10 @@ fn forward_state(app: &AppHandle, id: &str, json: &str) {
 /// Spotify / Apple Music / TIDAL / Amazon Music: inject the now-playing + remote-control bridge
 /// and listen to what it reports. No request interception: these pages are left as they are.
 fn install_bridge(app: AppHandle, w: &tauri::Webview, svc: &'static Service) {
-    let script = format!("window.__DK_SERVICE={:?};window.__DK_ROUTABLE={};\n{}", svc.id, svc.routable, STREAM_INJECT);
+    let script = format!("window.__DK_SERVICE={:?};window.__DK_ROUTABLE={};\n{}", svc.id, svc.routable, STREAM_INJECT.replace("__DK_TOKEN__", media_token()));
+    let app_media = app.clone();
     let id = svc.id;
     let routable = svc.routable;
-    let origin = svc.home.split('/').take(3).collect::<Vec<_>>().join("/");
     let _ = w.with_webview(move |pv| unsafe {
         use webview2_com::{take_pwstr, AddScriptToExecuteOnDocumentCreatedCompletedHandler, ExecuteScriptCompletedHandler, NavigationCompletedEventHandler, WebMessageReceivedEventHandler};
         use windows::core::{HSTRING, PWSTR};
@@ -465,8 +588,10 @@ fn install_bridge(app: AppHandle, w: &tauri::Webview, svc: &'static Service) {
             use webview2_com::Microsoft::Web::WebView2::Win32::*;
             use webview2_com::WebResourceRequestedEventHandler;
             let env = pv.environment();
-            let filter = format!("{origin}{WORKLET_PATH}");
+            // any page of the service (Bandcamp artists live on their own subdomains)
+            let filter = format!("*{WORKLET_PATH}");
             let _ = core.AddWebResourceRequestedFilter(&HSTRING::from(filter.as_str()), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+            let _ = core.AddWebResourceRequestedFilter(&HSTRING::from("*/__driftkord__/media*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
             let mut wtoken = 0i64;
             let _ = core.add_WebResourceRequested(
                 &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
@@ -475,6 +600,35 @@ fn install_bridge(app: AppHandle, w: &tauri::Webview, svc: &'static Service) {
                     let mut uri = PWSTR::null();
                     req.Uri(&mut uri)?;
                     let uri = take_pwstr(uri);
+                    if uri.contains(MEDIA_PATH) {
+                        let mut referer = PWSTR::null();
+                        let _ = req.Headers()?.GetHeader(&HSTRING::from("Referer"), &mut referer);
+                        let referer = take_pwstr(referer);
+                        // download on a worker thread, answer back on the UI thread
+                        let ui = UiOnly((args.clone(), args.GetDeferral()?, env.clone()));
+                        let app = app_media.clone();
+                        std::thread::spawn(move || {
+                            let got = fetch_media(&uri, &referer);
+                            let _ = app.run_on_main_thread(move || {
+                                use windows::Win32::UI::Shell::SHCreateMemStream;
+                                let (args, deferral, env) = ui.get();
+                                let resp = match &got {
+                                    Ok((kind, data)) => env.CreateWebResourceResponse(
+                                        SHCreateMemStream(Some(data)).as_ref(),
+                                        200,
+                                        &HSTRING::from("OK"),
+                                        &HSTRING::from(format!("Content-Type: {kind}\r\nCache-Control: no-store")),
+                                    ),
+                                    Err(_) => env.CreateWebResourceResponse(None, 415, &HSTRING::from("Not available"), &HSTRING::from("Cache-Control: no-store")),
+                                };
+                                if let Ok(r) = resp {
+                                    let _ = args.SetResponse(&r);
+                                }
+                                let _ = deferral.Complete();
+                            });
+                        });
+                        return Ok(());
+                    }
                     if uri.contains(WORKLET_PATH) {
                         use windows::Win32::UI::Shell::SHCreateMemStream;
                         if let Some(stream) = SHCreateMemStream(Some(CAPTURE_WORKLET.as_bytes())) {
@@ -563,4 +717,27 @@ pub fn control_in(app: &AppHandle, id: Option<&str>, cmd: &str, arg: Option<f64>
         _ => return Err(format!("Unknown command {cmd}")),
     };
     w.eval(&js).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod media_tests {
+    use super::*;
+
+    #[test]
+    fn only_public_addresses() {
+        for bad in ["127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:192.168.0.1"] {
+            assert!(!public_ip(bad.parse().unwrap()), "{bad}");
+        }
+        for ok in ["151.101.1.28", "2606:4700::1111"] {
+            assert!(public_ip(ok.parse().unwrap()), "{ok}");
+        }
+    }
+
+    #[test]
+    fn needs_the_key_and_https() {
+        let u = |k: &str, t: &str| format!("https://x.bandcamp.com/__driftkord__/media?k={k}&u={t}");
+        assert_eq!(fetch_media(&u("wrong", "https%3A%2F%2Fexample.com%2Fa.mp3"), "").unwrap_err(), "not allowed");
+        assert_eq!(fetch_media(&u(media_token(), "http%3A%2F%2Fexample.com%2Fa.mp3"), "").unwrap_err(), "only https");
+        assert!(fetch_media(&u(media_token(), "https%3A%2F%2F127.0.0.1%2Fa.mp3"), "").is_err());
+    }
 }

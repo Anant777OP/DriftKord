@@ -10,6 +10,7 @@ import { getPaletteOverride } from "./themes";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api, on, QueueItem, Track, trackToItem, DspParams } from "./api";
 import { castSeek } from "./cast";
+import { snapshotQueue } from "./history";
 import { defaultAutoPlay, getState, live, setState, subscribe, toast, LyricLine } from "./store";
 import { isSynced, parseLrc } from "./visualizers";
 import { endShuffleSession, ensureUpcoming, loadAutoPlayState, loadResume, recordCompleted, recordSkip, runAutostart, saveResume, sleepTick } from "./autoplay";
@@ -121,6 +122,19 @@ function autoDjArrange() {
 let scheduledNext = -1;
 
 /** Tell the engine what follows (gapless or crossfade with beat-matching). */
+let manualRescan = false;
+/** Rescan every library folder: adds new files, updates changed ones, removes tracks whose files are gone. */
+export async function rescanLibrary() {
+  manualRescan = true;
+  try {
+    await api.libraryRescan();
+    toast("Rescanning your library…");
+  } catch (e) {
+    manualRescan = false;
+    toast(`Rescan failed: ${e}`);
+  }
+}
+
 export async function scheduleNext() {
   const s = getState();
   const cur = s.queue[s.queueIndex];
@@ -249,6 +263,7 @@ export async function playIndex(i: number, opts: { fadeInMs?: number; startAt?: 
 
 export function playItems(items: QueueItem[], start = 0) {
   endShuffleSession();
+  if (getState().queue.length > 1) snapshotQueue("replaced the queue");
   setState({ queue: items });
   playIndex(start);
 }
@@ -596,12 +611,29 @@ export async function initPlayer() {
   // YouTube audio: routed through the engine (full DSP) or, if routing is off, only observed via
   // process loopback for the visualizers.
   let lastYt = false, lastRoute: string | null = null;
+  // safety stop: a service whose route keeps flipping on and off (a page that can't settle) plays
+  // directly for the rest of the session instead of flooding the engine and the window
+  let flips: number[] = [];
+  const heldOff = new Set<string>();
   subscribe(() => {
     const s = getState();
     // Spotify / Apple Music / TIDAL / Amazon Music are DRM-protected: never routed, loopback only.
-    // YouTube Music and Vivaldi Radio (when the station allows it) go through the engine.
-    const route = routedSvc(s);
+    // YouTube Music, Bandcamp, SoundCloud and Vivaldi Radio (when the server allows it) go through the engine.
+    let route = routedSvc(s);
+    if (route && heldOff.has(route)) route = null;
     if (s.ytActive === lastYt && route === lastRoute) return;
+    if (route !== lastRoute) {
+      const now = Date.now();
+      flips = flips.filter((t) => now - t < 5000);
+      flips.push(now);
+      if (flips.length > 6 && (route || lastRoute)) {
+        const svc = (route || lastRoute) as string;
+        heldOff.add(svc);
+        route = null;
+        flips = [];
+        setTimeout(() => toast(`${serviceById(svc).name} couldn't be routed through DriftKord, so it plays directly (no EQ)`), 0);
+      }
+    }
     const prev = lastRoute;
     lastYt = s.ytActive;
     lastRoute = route;
@@ -695,7 +727,14 @@ export async function initPlayer() {
   });
 
   on.adblock((a) => setState({ adblock: a }));
-  on.scan((p) => setState({ scan: p.finished ? null : p }));
+  on.scan((p) => {
+    setState({ scan: p.finished ? null : p });
+    if (p.finished && manualRescan) {
+      manualRescan = false;
+      const parts = [p.added && `${p.added} new`, p.removed && `${p.removed} removed (files no longer on disk)`].filter(Boolean);
+      toast(parts.length ? `Rescan done: ${parts.join(", ")}` : "Rescan done: your library is up to date");
+    }
+  });
   on.analysis((p) => setState({ analysis: p.finished ? null : p }));
   let libTimer: number | undefined;
   on.libraryChanged(() => {

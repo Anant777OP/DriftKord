@@ -25,6 +25,7 @@ export interface SmartPlaylist {
 export type NavMode = "full" | "icons" | "hidden";
 export type AsideMode = "none" | "queue" | "lyrics" | "artist" | "cover";
 export const NP_SECTIONS = [
+  { id: "wave", label: "Waveform, loop & bookmarks" },
   { id: "video", label: "Video / quality bar" },
   { id: "viz", label: "Visualizer picker" },
   { id: "signal", label: "Signal path" },
@@ -134,7 +135,7 @@ export async function loadPrefs() {
       const p = JSON.parse(raw) as Partial<LibPrefs>;
       prefs = { ...d, ...p, layout: { ...d.layout, ...(p.layout ?? {}) } };
       // sections added in later versions
-      for (const s of NP_SECTIONS) if (!prefs.layout.npOrder.includes(s.id)) prefs.layout.npOrder.push(s.id);
+      for (const s of NP_SECTIONS) if (!prefs.layout.npOrder.includes(s.id)) { if (s.id === "wave") prefs.layout.npOrder.unshift(s.id); else prefs.layout.npOrder.push(s.id); }
       for (const b of BUILTIN_SECTIONS) if (!prefs.sections.some((x) => x.id === b.id)) prefs.sections.push({ ...b });
       subs.forEach((s) => s());
     }

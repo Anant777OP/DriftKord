@@ -4,7 +4,8 @@
  *  - finds the playing media element (including detached `new Audio()` elements) by watching play()
  *  - reads now-playing info from the Media Session API the service already publishes
  *  - drives play/pause/next/prev/seek through the service's own Media Session handlers or buttons
- * Audio is never captured or modified here: these services' streams are DRM-protected.
+ * For services marked routable (Bandcamp, SoundCloud, radio, your own website) unprotected audio can
+ * also be handed to DriftKord's engine; anything with DRM media keys is always left alone.
  */
 (function () {
   'use strict';
@@ -52,6 +53,89 @@
     }
     if (best) current = best;
     return best;
+  }
+
+  // ------------------------------------------------------------ sound quality of the stream
+  // Read from the audio's own header (never from protected content): codec, sample rate, bit depth.
+  const LOSSLESS = { FLAC: 1, ALAC: 1, WAV: 1 };
+  function sniff(u) {
+    const n = Math.min(u.length, 65536);
+    const find = (s) => {
+      const a = s.charCodeAt(0), b = s.charCodeAt(1), c = s.charCodeAt(2), d = s.charCodeAt(3);
+      for (let i = u.indexOf(a); i >= 0 && i + 4 <= n; i = u.indexOf(a, i + 1)) if (u[i + 1] === b && u[i + 2] === c && u[i + 3] === d) return i;
+      return -1;
+    };
+    const q = (codec, rate, bits, kbps) => ({ codec, lossless: !!LOSSLESS[codec], rate: rate || 0, bits: bits || 0, kbps: kbps || 0 });
+    const flac = (s) => (s + 14 <= u.length ? q('FLAC', (u[s + 10] << 12) | (u[s + 11] << 4) | (u[s + 12] >> 4), (((u[s + 12] & 1) << 4) | (u[s + 13] >> 4)) + 1) : q('FLAC'));
+    const at = (s) => String.fromCharCode(u[0], u[1], u[2], u[3]) === s;
+    if (at('fLaC')) return flac(8);
+    if (at('RIFF')) return q('WAV', u[24] | (u[25] << 8) | (u[26] << 16), u[34]);
+    let i = 0;
+    if (u[0] === 73 && u[1] === 68 && u[2] === 51) i = 10 + ((u[6] << 21) | (u[7] << 14) | (u[8] << 7) | u[9]); // ID3 tag before MP3
+    if (u[i] === 255 && (u[i + 1] & 0xe6) === 0xe2) {
+      const v1 = (u[i + 1] & 24) === 24, k = u[i + 2] >> 4;
+      return q('MP3', [44100, 48000, 32000][(u[i + 2] >> 2) & 3] / (v1 ? 1 : 2), 0, (v1 ? [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320] : [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160])[k]);
+    }
+    if (i) return q('MP3');
+    if (u[0] === 255 && (u[1] & 0xf6) === 0xf0) return q('AAC');
+    let p = find('dfLa');
+    if (p >= 0) return flac(p + 12);
+    p = find('alac');
+    if (p >= 0) return q('ALAC');
+    p = find('ec-3');
+    if (p >= 0) return q('Dolby Digital Plus');
+    if (find('Opus') >= 0) return q('Opus', 48000);
+    p = find('mp4a');
+    if (p >= 0) return q('AAC', (u[p + 28] << 8) | u[p + 29]);
+    if (at('OggS')) return q('Vorbis');
+    return null;
+  }
+  const fromMime = (m) => (/flac/i.test(m) ? 'FLAC' : /alac/i.test(m) ? 'ALAC' : /opus/i.test(m) ? 'Opus' : /ec-3/i.test(m) ? 'Dolby Digital Plus' : /mp4a|aac/i.test(m) ? 'AAC' : /mpeg|mp3/i.test(m) ? 'MP3' : null);
+  const msQuality = new WeakMap(), bufOwner = new WeakMap(), urlQuality = new Map();
+  let msLatest = null;
+  const setQ = (ms2, q) => { msQuality.set(ms2, q); msLatest = q; };
+  try {
+    const add = MediaSource.prototype.addSourceBuffer;
+    MediaSource.prototype.addSourceBuffer = function (mime) {
+      const b = add.apply(this, arguments);
+      const c = fromMime(String(mime));
+      if (c && !/^video/i.test(mime)) { bufOwner.set(b, this); setQ(this, { codec: c, lossless: !!LOSSLESS[c], rate: 0, bits: 0, kbps: 0 }); }
+      return b;
+    };
+    const app = SourceBuffer.prototype.appendBuffer;
+    SourceBuffer.prototype.appendBuffer = function (data) {
+      const owner = bufOwner.get(this);
+      if (owner) {
+        try {
+          const u = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+          // only a header piece (ftyp / moov / WebM / raw file start) says anything new
+          const box = String.fromCharCode(u[4], u[5], u[6], u[7]);
+          if (box === 'ftyp' || box === 'moov' || u[0] === 0x1a || u[0] === 0x66) { const q = sniff(u); if (q) setQ(owner, q); }
+          else if (!msQuality.get(owner).kbps && msQuality.get(owner).codec === 'MP3') { const q = sniff(u); if (q && q.kbps) setQ(owner, q); }
+        } catch (_) {}
+      }
+      return app.apply(this, arguments);
+    };
+    const mk = URL.createObjectURL;
+    URL.createObjectURL = function (o) {
+      const u = mk.apply(this, arguments);
+      if (o instanceof MediaSource) { if (urlQuality.size > 50) urlQuality.delete(urlQuality.keys().next().value); urlQuality.set(u, o); }
+      return u;
+    };
+  } catch (_) {}
+  /** What is known about the playing song's quality, or null. `tier` is the service's own badge. */
+  function quality(el) {
+    const src = srcOf(el);
+    const known = urlQuality.get(src);
+    let q = known instanceof MediaSource ? msQuality.get(known) : known || (el && (el.srcObject || /^blob:/.test(src)) ? msLatest : null);
+    if (!q && /^https?:/.test(src)) {
+      const m = src.split(/[?#]/)[0].match(/\.(flac|wav|mp3|m4a|aac|opus|ogg)$/i);
+      if (m) { const c = { flac: 'FLAC', wav: 'WAV', mp3: 'MP3', m4a: 'AAC', aac: 'AAC', opus: 'Opus', ogg: 'Vorbis' }[m[1].toLowerCase()]; q = { codec: c, lossless: !!LOSSLESS[c], rate: 0, bits: 0, kbps: 0 }; }
+    }
+    if (q) return q;
+    const b = SERVICE === 'tidal' && document.querySelector('[data-test^="mediastate-indicator-streamingQuality"], [data-test="footer-player"] [data-test*="uality"]');
+    const t = b && b.textContent.trim();
+    return t && t.length < 24 ? { tier: t } : null;
   }
 
   // ------------------------------------------------------------ Media Session (metadata, handlers, position)
@@ -236,10 +320,28 @@
     if (el && !isHelper(el) && isFinite(el.duration)) return { position: el.currentTime, duration: el.duration };
     return { position: 0, duration: 0 };
   }
+  /** Pages without song details (many smaller sites): use the page title and the site's name. */
+  function pageMeta() {
+    if (SERVICE !== 'web' && SERVICE !== 'bandcamp') return null;
+    const el = media();
+    if (!el || isHelper(el) || (el.paused && !el.currentTime)) return null;
+    if (SERVICE === 'bandcamp') {
+      const text = (s) => { const e = document.querySelector(s); return e ? e.textContent.replace(/\s+/g, ' ').trim() : ''; };
+      const bar = document.querySelector('.player-bar'); // Discover and other lists: "Song by Artist 00:02 …"
+      const m = bar && bar.innerText.replace(/\s+/g, ' ').trim().match(/^(.+?) by (.+?) \d+:\d\d/);
+      const img = document.querySelector(m ? '.floating-player img' : '#tralbumArt img');
+      const artwork = img && img.src ? [{ src: img.src }] : null;
+      if (m) return { title: m[1], artist: m[2], album: '', artwork };
+      const by = [...document.querySelectorAll('#name-section h3 a')].map((a) => a.textContent.trim());
+      const title = text('.track_info .title') || text('#name-section .trackTitle');
+      if (title) return { title, artist: by[by.length - 1] || '', album: by.length > 1 ? by[0] : text('.track_info .title') ? text('#name-section .trackTitle') : '', artwork };
+    }
+    return { title: (document.title || location.hostname).trim(), artist: location.hostname.replace(/^www\./, ''), album: '', artwork: null };
+  }
   function report(kind) {
     const el = media();
     const t = timing(el);
-    const md = ms && ms.metadata;
+    const md = (ms && ms.metadata && ms.metadata.title ? ms.metadata : null) || pageMeta();
     const title = md && md.title ? md.title : '';
     const artist = md && md.artist ? md.artist : '';
     if (kind === 'play' && title) announced = title + '|' + artist;
@@ -267,6 +369,7 @@
       adsSkipped: 0,
       routed: ROUTABLE ? wantRoute : false,
       routeBlocked: ROUTABLE ? routeBlocked : undefined,
+      quality: quality(el),
       url: location.href,
     });
   }
@@ -274,7 +377,7 @@
   setInterval(() => {
     scan();
     const el = media();
-    const md = ms && ms.metadata;
+    const md = (ms && ms.metadata && ms.metadata.title ? ms.metadata : null) || pageMeta();
     const song = md && md.title ? md.title + '|' + (md.artist || '') : '';
     const playing = isPlaying(el);
     const sig = song + playing;
@@ -332,6 +435,139 @@
   // media keys) simply keep playing directly, and the host is told `routeBlocked`.
   var ROUTABLE = !!window.__DK_ROUTABLE;
   var wantRoute = false, routeBlocked = false, routing = false;
+  // On-demand services (whole songs you can seek in). Their MSE streams (blob:) are hooked directly:
+  // the page fetched that data itself, so Web Audio may read it. Progressive files use the private
+  // copy like radio, kept in step with the page's playback position.
+  const ONDEMAND = SERVICE === 'bandcamp' || SERVICE === 'soundcloud' || SERVICE === 'web';
+  const hookNodes = new WeakMap();
+  // elements the page already wired into its own Web Audio graph: they can't be hooked, and must
+  // then count as "not copyable" every time, or the route state would flip on/off forever
+  const unhookable = new WeakSet();
+  let hookedEl = null;
+  function flushPcm() { try { window.chrome.webview.postMessage('WAPCMFLUSH'); } catch (_) {} }
+
+  // Pages with their own Web Audio mixer (SoundCloud): their player is already wired into that mixer
+  // and can't be hooked again. Everything such a page sends to the speakers passes through a small
+  // tap (in -> out -> speakers), so DriftKord can take the sound there and silence the direct path.
+  const pageSource = new WeakMap(); // media element -> the page's own source node
+  const taps = new WeakMap(); // AudioContext -> tap
+  let activeTap = null, ownNodes = false;
+  const nodeConnect = AudioNode.prototype.connect, nodeDisconnect = AudioNode.prototype.disconnect;
+  function tapOf(ctx) {
+    let t = taps.get(ctx);
+    if (!t) {
+      t = { ctx, in: new GainNode(ctx), out: new GainNode(ctx), cap: null, state: 'idle' };
+      nodeConnect.call(t.in, t.out);
+      nodeConnect.call(t.out, ctx.destination);
+      taps.set(ctx, t);
+    }
+    return t;
+  }
+  const tapped = (node, dest) => dest instanceof AudioDestinationNode && node.context instanceof AudioContext && node.context !== ractx;
+  if (ONDEMAND && ROUTABLE) {
+    AudioNode.prototype.connect = function (dest) {
+      if (!tapped(this, dest)) return nodeConnect.apply(this, arguments);
+      nodeConnect.call(this, tapOf(this.context).in, ...[].slice.call(arguments, 1));
+      return dest;
+    };
+    AudioNode.prototype.disconnect = function (dest) {
+      if (!tapped(this, dest)) return nodeDisconnect.apply(this, arguments);
+      return nodeDisconnect.call(this, tapOf(this.context).in, ...[].slice.call(arguments, 1));
+    };
+    const pageMes = AudioContext.prototype.createMediaElementSource;
+    AudioContext.prototype.createMediaElementSource = function (el) {
+      const n = pageMes.apply(this, arguments);
+      if (!ownNodes) pageSource.set(el, n);
+      return n;
+    };
+  }
+  /** Our own capture sources, not the page's. */
+  function ownSource(el) { ownNodes = true; try { return rctx().createMediaElementSource(el); } finally { ownNodes = false; } }
+  function sendPcm(buf) { try { window.chrome.webview.postMessage('WAPCM:' + b64(buf)); } catch (_) {} }
+  function startTap(t, el) {
+    if (activeTap === t) return true;
+    deviceless(t.ctx, true);
+    if (t.state === 'idle') {
+      t.state = 'loading';
+      if (t.ctx.sampleRate === 48000) {
+        t.ctx.audioWorklet.addModule('/__driftkord__/capture.js').then(() => {
+          t.cap = new AudioWorkletNode(t.ctx, 'dk-capture', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
+          t.cap.port.onmessage = (e) => { if (routing && activeTap === t && isPlaying(media())) sendPcm(e.data); };
+          nodeConnect.call(t.cap, t.ctx.destination); // the worklet writes silence; this only keeps it running
+          t.state = 'ready';
+          syncRoute();
+        }).catch(() => { t.state = 'failed'; syncRoute(); });
+      } else if (rstate === 'ready') {
+        // another sample rate: carry it into our 48 kHz context, which converts it
+        t.cap = t.ctx.createMediaStreamDestination();
+        t.bridge = rctx().createMediaStreamSource(t.cap.stream);
+        t.bridge.connect(rnode);
+        t.state = 'ready';
+      } else { t.state = 'idle'; ensureNode(); }
+    }
+    if (t.state === 'failed') { unhookable.add(el); return false; }
+    if (t.state !== 'ready') return false;
+    stopTap();
+    activeTap = t;
+    nodeConnect.call(t.in, t.cap);
+    t.out.gain.value = 0;
+    el.volume = 1; // DriftKord's volume control takes over
+    flushPcm();
+    return true;
+  }
+  // DriftKord's exclusive output takes the sound device away from the browser, which would freeze a
+  // running mixer (and the song with it). While routed, mixers therefore run without any device.
+  function deviceless(ctx, on) {
+    if (!ctx || !ctx.setSinkId) return;
+    const want = on ? 'none' : '';
+    if (ctx.__dkSink === want) return;
+    ctx.__dkSink = want;
+    ctx.setSinkId(on ? { type: 'none' } : '').then(() => { if (ctx.state === 'suspended') ctx.resume().catch(() => {}); }).catch(() => { ctx.__dkSink = undefined; });
+  }
+  function stopTap() {
+    const t = activeTap;
+    if (!t) return;
+    activeTap = null;
+    try { nodeDisconnect.call(t.in, t.cap); } catch (_) {}
+    t.out.gain.value = 1;
+    deviceless(t.ctx, false);
+  }
+
+  // Files whose server doesn't allow other pages to read them (Bandcamp): DriftKord downloads the
+  // same unprotected file and hands it back, and the private copy plays that.
+  let fetched = null; // { src, url: blob url | null while loading | false when refused }
+  function viaHost(src) {
+    if (fetched && fetched.src === src) return fetched.url;
+    if (fetched && fetched.url) URL.revokeObjectURL(fetched.url);
+    const mine = (fetched = { src, url: null });
+    fetch('/__driftkord__/media?k=__DK_TOKEN__&u=' + encodeURIComponent(src), { cache: 'no-store' })
+      .then((r) => (r.ok ? r.blob() : Promise.reject(r.status)))
+      .then(async (b) => {
+        const q = sniff(new Uint8Array(await b.slice(0, 65536).arrayBuffer()));
+        if (q) urlQuality.set(src, q);
+        if (fetched === mine) mine.url = URL.createObjectURL(b);
+      })
+      .catch(() => { mine.url = false; })
+      .then(() => { if (fetched === mine) { syncRoute(); report('state'); } });
+    return null;
+  }
+  function hookOf(el) {
+    let n = hookNodes.get(el);
+    if (!n) {
+      try { n = ownSource(el); } catch (_) { return null; }
+      hookNodes.set(el, n);
+      ['seeking', 'emptied', 'loadstart'].forEach((ev) => el.addEventListener(ev, () => { if (routing && hookedEl === el) flushPcm(); }));
+    }
+    return n;
+  }
+  function wireHook(el, toEngine) {
+    const n = hookNodes.get(el);
+    if (!n) return;
+    try { n.disconnect(); } catch (_) {}
+    n.connect(toEngine ? rnode : ractx.destination);
+    deviceless(ractx, toEngine);
+  }
+  function unhook() { if (hookedEl) { wireHook(hookedEl, false); hookedEl = null; } }
   let ractx = null, rsink = null, rnode = null, rstate = 'idle', shadow = null, shadowSrc = null, mutedEl = null;
   const corsOk = new Map(); // origin -> true | false | Promise
   function b64(i16) {
@@ -356,8 +592,9 @@
     rctx().audioWorklet.addModule('/__driftkord__/capture.js').then(() => {
       rnode = new AudioWorkletNode(ractx, 'dk-capture', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
       rnode.port.onmessage = (e) => {
-        if (!routing || !shadow || shadow.paused) return;
-        try { window.chrome.webview.postMessage('WAPCM:' + b64(e.data)); } catch (_) {}
+        if (!routing) return;
+        if (activeTap ? !activeTap.bridge : hookedEl ? hookedEl.paused : (!shadow || shadow.paused)) return;
+        sendPcm(e.data);
       };
       rnode.connect(rsink);
       rstate = 'ready';
@@ -374,7 +611,11 @@
       const ac = new AbortController();
       const timer = setTimeout(() => ac.abort(), 6000);
       corsOk.set(origin, fetch(url, { mode: 'cors', cache: 'no-store', signal: ac.signal })
-        .then((r) => { try { ac.abort(); } catch (_) {} return r.ok; })
+        .then(async (r) => {
+          if (r.ok && r.body) { try { const c = await r.body.getReader().read(); const q = c.value && sniff(c.value); if (q) urlQuality.set(url, q); } catch (_) {} }
+          try { ac.abort(); } catch (_) {}
+          return r.ok;
+        })
         .catch(() => false)
         .then((ok) => { clearTimeout(timer); corsOk.set(origin, ok); syncRoute(); report('state'); return ok; }));
     }
@@ -382,13 +623,22 @@
   }
   /** Can the current stream be copied? true / false / null (checking). */
   function copyable(el) {
-    if (!el || el.mediaKeys) return false;
+    if (!el || el.mediaKeys || unhookable.has(el) || rstate === 'failed') return false;
+    if (pageSource.has(el)) return true; // taken from the page's own mixer
     const src = srcOf(el);
+    if (hookable(el)) return true; // MSE: the page's own data, hooked directly
     if (!/^https:\/\//i.test(src)) return false; // blob: (HLS via MSE), data:, http:
-    return probe(src);
+    const open = probe(src);
+    if (open !== false || !ONDEMAND || !isFinite(el.duration)) return open;
+    const u = viaHost(src);
+    return u === null ? null : !!u;
   }
+  /** Audio the page itself loaded (MSE or a stream object): Web Audio may read it directly. */
+  const hookable = (el) => ONDEMAND && (!!el.srcObject || /^blob:/i.test(srcOf(el)));
   function stopShadow() {
     routing = false;
+    stopTap();
+    unhook();
     if (shadow) { try { shadow.pause(); } catch (_) {} shadow.removeAttribute('src'); try { shadow.load(); } catch (_) {} shadowSrc = null; }
     if (mutedEl) { mutedEl.muted = false; mutedEl = null; }
   }
@@ -396,27 +646,56 @@
     if (!ROUTABLE) return;
     const el = media();
     const ok = copyable(el);
-    const blocked = ok === false && !!el && !!srcOf(el);
+    const blocked = ok === false && !!el && !!(srcOf(el) || el.srcObject);
     if (blocked !== routeBlocked) { routeBlocked = blocked; report('state'); }
     if (!wantRoute || ok !== true || !isPlaying(el)) {
       if (!wantRoute || ok === false || (el && el.paused)) stopShadow();
       return;
     }
+    if (pageSource.has(el)) {
+      unhook();
+      if (shadow && !shadow.paused) { try { shadow.pause(); } catch (_) {} }
+      if (mutedEl) { mutedEl.muted = false; mutedEl = null; }
+      if (startTap(tapOf(pageSource.get(el).context), el)) routing = true;
+      else if (unhookable.has(el)) { stopShadow(); routeBlocked = true; report('state'); }
+      return;
+    }
+    stopTap();
     ensureNode();
     if (rstate !== 'ready') return;
+    if (hookable(el)) {
+      if (shadow && !shadow.paused) { try { shadow.pause(); } catch (_) {} }
+      if (mutedEl) { mutedEl.muted = false; mutedEl = null; }
+      if (hookedEl !== el) {
+        unhook();
+        if (!hookOf(el)) { unhookable.add(el); routeBlocked = true; report('state'); return; }
+        hookedEl = el;
+        el.volume = 1; // DriftKord's volume control takes over
+        wireHook(el, true);
+        flushPcm();
+      }
+      routing = true;
+      return;
+    }
+    unhook();
     if (!shadow) {
       shadow = new Audio();
       shadow.crossOrigin = 'anonymous';
       shadow.preload = 'none';
-      const node = rctx().createMediaElementSource(shadow);
+      const node = ownSource(shadow);
       node.connect(rnode);
     }
-    const src = srcOf(el);
+    const page = srcOf(el);
+    const src = fetched && fetched.src === page && fetched.url ? fetched.url : page;
     if (shadowSrc !== src || shadow.paused) {
       shadowSrc = src;
       shadow.src = src;
       try { window.chrome.webview.postMessage('WAPCMFLUSH'); } catch (_) {}
-      origPlay.call(shadow).catch(() => { stopShadow(); });
+      const at = isFinite(el.duration) ? el.currentTime : 0;
+      origPlay.call(shadow).then(() => { if (at > 1) shadow.currentTime = el.currentTime; }).catch(() => { stopShadow(); });
+    } else if (ONDEMAND && isFinite(el.duration) && shadow.readyState > 0 && Math.abs(shadow.currentTime - el.currentTime) > 0.4) {
+      shadow.currentTime = el.currentTime; // follow seeks in the page's player
+      flushPcm();
     }
     if (mutedEl && mutedEl !== el) mutedEl.muted = false;
     el.muted = true;
@@ -424,7 +703,7 @@
     routing = true;
   }
   if (ROUTABLE) {
-    ['play', 'pause', 'loadstart', 'emptied', 'ended'].forEach((ev) => document.addEventListener(ev, () => setTimeout(syncRoute, 50), true));
+    ['play', 'pause', 'loadstart', 'emptied', 'ended', 'seeked'].forEach((ev) => document.addEventListener(ev, () => setTimeout(syncRoute, 50), true));
     setInterval(syncRoute, 1500);
   }
 

@@ -100,6 +100,37 @@ pub struct DspParams {
     pub speed: f32,
     /// Keep the original key when the speed changes (time-stretch instead of resample).
     pub preserve_pitch: bool,
+    /// One-slider sound improvements (Sound Lab).
+    pub enhance: Enhance,
+}
+
+/// Sound Lab: simple, always-safe enhancements that run last and end in a peak limiter.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Enhance {
+    pub on: bool,
+    /// 0..1 deep bass lift
+    pub bass: f32,
+    /// 0..1 presence and air
+    pub clarity: f32,
+    /// 0 = mono, 1 = as recorded, 2 = very wide (bass stays centred)
+    pub width: f32,
+    /// 0..1 evens out loud and quiet moments for late listening
+    pub night: f32,
+    /// slowly brings quiet and loud songs to the same level
+    pub leveler: bool,
+}
+
+impl Default for Enhance {
+    fn default() -> Self {
+        Self { on: false, bass: 0.0, clarity: 0.0, width: 1.0, night: 0.0, leveler: false }
+    }
+}
+
+impl Enhance {
+    pub fn active(&self) -> bool {
+        self.on && (self.bass > 1e-3 || self.clarity > 1e-3 || (self.width - 1.0).abs() > 1e-3 || self.night > 1e-3 || self.leveler)
+    }
 }
 
 pub fn default_bands() -> Vec<EqBand> {
@@ -140,6 +171,7 @@ impl Default for DspParams {
             exp_volume: false,
             speed: 1.0,
             preserve_pitch: true,
+            enhance: Enhance::default(),
         }
     }
 }
@@ -173,6 +205,9 @@ impl DspParams {
         }
         if self.stage_enabled {
             v.push("Binaural Soundstage".to_string());
+        }
+        if self.enhance.active() {
+            v.push("Sound Lab".to_string());
         }
         if self.mono {
             v.push("Mono".to_string());
@@ -1047,6 +1082,114 @@ impl Soundstage {
 // The chain
 // ---------------------------------------------------------------------------------------------
 
+/// Runs the Sound Lab settings. Every gain is smoothed, and the last step is an instant-attack
+/// peak limiter, so no combination of sliders can push the signal past full scale.
+struct Enhancer {
+    sr: f64,
+    low: Biquad,
+    presence: Biquad,
+    air: Biquad,
+    /// splits off the low end of the side signal so bass stays centred when widened
+    side_hp: Biquad,
+    trim: f64,
+    trim_target: f64,
+    width: f64,
+    env: f64,
+    lev_pow: f64,
+    lev_gain: f64,
+    lim: f64,
+    smooth: f64,
+}
+
+impl Enhancer {
+    fn new(sr: f64, e: &Enhance) -> Self {
+        let mut x = Self {
+            sr,
+            low: Biquad::lowshelf(sr, 90.0, 0.7, 0.0),
+            presence: Biquad::peaking(sr, 3200.0, 0.8, 0.0),
+            air: Biquad::highshelf(sr, 8000.0, 0.7, 0.0),
+            side_hp: Biquad::highpass(sr, 120.0, 0.7),
+            trim: 1.0,
+            trim_target: 1.0,
+            width: 1.0,
+            env: 0.0,
+            lev_pow: 0.0,
+            lev_gain: 1.0,
+            lim: 1.0,
+            smooth: 1.0 - (-1.0 / (sr * 0.02)).exp(),
+        };
+        x.set(e);
+        x
+    }
+
+    fn set(&mut self, e: &Enhance) {
+        let keep = |mut n: Biquad, o: &Biquad| { n.z1 = o.z1; n.z2 = o.z2; n };
+        let (b, c) = (e.bass.clamp(0.0, 1.0) as f64, e.clarity.clamp(0.0, 1.0) as f64);
+        let top = (self.sr * 0.45).min(8000.0);
+        self.low = keep(Biquad::lowshelf(self.sr, 90.0, 0.7, 10.0 * b), &self.low);
+        self.presence = keep(Biquad::peaking(self.sr, 3200.0_f64.min(top), 0.8, 2.5 * c), &self.presence);
+        self.air = keep(Biquad::highshelf(self.sr, top, 0.7, 6.0 * c), &self.air);
+        // give back some of the boost as headroom so the limiter rarely has to work
+        self.trim_target = 10f64.powf(-(4.0 * b + 1.5 * c) / 20.0);
+    }
+
+    #[inline]
+    fn process(&mut self, e: &Enhance, l: f64, r: f64) -> (f64, f64) {
+        self.trim += (self.trim_target - self.trim) * self.smooth;
+        let (mut a, mut b) = (l * self.trim, r * self.trim);
+        if e.bass > 1e-3 {
+            a = self.low.run(0, a);
+            b = self.low.run(1, b);
+        }
+        if e.clarity > 1e-3 {
+            a = self.air.run(0, self.presence.run(0, a));
+            b = self.air.run(1, self.presence.run(1, b));
+        }
+        self.width += (e.width.clamp(0.0, 2.0) as f64 - self.width) * self.smooth;
+        if (self.width - 1.0).abs() > 1e-4 {
+            let (m, s) = ((a + b) * 0.5, (a - b) * 0.5);
+            // only the part of the side signal above the bass is widened; narrowing affects all of it
+            let s = if self.width > 1.0 { s + self.side_hp.run(0, s) * (self.width - 1.0) } else { s * self.width };
+            a = m + s;
+            b = m - s;
+        }
+        if e.leveler {
+            // slow loudness riding towards about -18 dBFS; holds still during silence
+            let p = (a * a + b * b) * 0.5;
+            let k = 1.0 - (-1.0 / (self.sr * 1.5)).exp();
+            self.lev_pow += (p - self.lev_pow) * k;
+            if self.lev_pow > 1e-5 {
+                let want = (0.0158 / self.lev_pow).sqrt().clamp(0.35, 2.8);
+                self.lev_gain += (want - self.lev_gain) * k;
+            }
+            a *= self.lev_gain;
+            b *= self.lev_gain;
+        }
+        let night = e.night.clamp(0.0, 1.0) as f64;
+        if night > 1e-3 {
+            let peak = a.abs().max(b.abs());
+            let t = if peak > self.env { 0.004 } else { 0.25 };
+            self.env += (peak - self.env) * (1.0 - (-1.0 / (self.sr * t)).exp());
+            let db = 20.0 * self.env.max(1e-6).log10();
+            let th = -30.0;
+            let over = (db - th).max(0.0);
+            let ratio = 1.0 + 4.0 * night;
+            // turn loud moments down, then lift everything by part of that
+            let g = -over * (1.0 - 1.0 / ratio) + 11.0 * night;
+            let g = 10f64.powf(g / 20.0);
+            a *= g;
+            b *= g;
+        }
+        // limiter: instant attack, 120 ms release, ceiling -0.3 dBFS
+        let peak = a.abs().max(b.abs());
+        self.lim += (1.0 - self.lim) * (1.0 - (-1.0 / (self.sr * 0.12)).exp());
+        if peak * self.lim > 0.966 {
+            self.lim = 0.966 / peak;
+        }
+        (a * self.lim, b * self.lim)
+    }
+}
+
 pub struct Dsp {
     pub params: DspParams,
     sr: f64,
@@ -1058,6 +1201,7 @@ pub struct Dsp {
     era: TimeMachine,
     crossfeed: Crossfeed,
     stage: Soundstage,
+    enhancer: Enhancer,
     bypass: bool,
 }
 
@@ -1069,6 +1213,7 @@ impl Dsp {
             era: TimeMachine::new(sr),
             crossfeed: Crossfeed::new(sr),
             stage: Soundstage::new(sr, &params),
+            enhancer: Enhancer::new(sr, &params.enhance),
             eq: Vec::new(),
             eq_ch: Vec::new(),
             preamp: 1.0,
@@ -1134,7 +1279,12 @@ impl Dsp {
         if stage_changed {
             self.stage = Soundstage::new(sr, &p);
         }
-        self.bypass = !(p.eq_active() || p.stems_active() || p.era_active() || p.crossfeed > 1e-3 || p.stage_enabled || p.mono);
+        if p.enhance.active() && !self.params.enhance.active() {
+            self.enhancer = Enhancer::new(sr, &p.enhance);
+        } else if p.enhance != self.params.enhance {
+            self.enhancer.set(&p.enhance);
+        }
+        self.bypass = !(p.enhance.active() || p.eq_active() || p.stems_active() || p.era_active() || p.crossfeed > 1e-3 || p.stage_enabled || p.mono);
         self.params = p;
     }
 
@@ -1197,6 +1347,67 @@ impl Dsp {
             a = m;
             b = m;
         }
+        if p.enhance.active() {
+            let o = self.enhancer.process(&p.enhance, a, b);
+            a = o.0;
+            b = o.1;
+        }
         (a as f32, b as f32)
+    }
+}
+
+#[cfg(test)]
+mod enhance_tests {
+    use super::*;
+
+    fn run(e: Enhance, f: f64, amp: f64, secs: f64) -> (f64, f64) {
+        let sr = 48_000.0;
+        let mut d = Dsp::new(48_000, DspParams { enhance: e, ..Default::default() });
+        let n = (sr * secs) as usize;
+        let (mut peak, mut sq, mut c) = (0f64, 0f64, 0usize);
+        for i in 0..n {
+            let x = (amp * (2.0 * std::f64::consts::PI * f * i as f64 / sr).sin()) as f32;
+            let (l, r) = d.process(x, x);
+            assert!(l.is_finite() && r.is_finite());
+            peak = peak.max((l as f64).abs()).max((r as f64).abs());
+            if i > n / 2 { sq += (l as f64).powi(2); c += 1; }
+        }
+        (peak, (sq / c as f64).sqrt())
+    }
+
+    #[test]
+    fn off_is_untouched() {
+        let mut d = Dsp::new(48_000, DspParams::default());
+        assert!(d.is_bypass());
+        assert_eq!(d.process(0.5, -0.25), (0.5, -0.25));
+    }
+
+    #[test]
+    fn never_exceeds_full_scale() {
+        for f in [50.0, 1000.0, 9000.0] {
+            let e = Enhance { on: true, bass: 1.0, clarity: 1.0, width: 2.0, night: 1.0, leveler: true };
+            assert!(run(e, f, 1.0, 2.0).0 <= 0.97, "clipped at {f} Hz");
+        }
+    }
+
+    #[test]
+    fn bass_lifts_bass_only() {
+        let e = Enhance { on: true, bass: 1.0, ..Default::default() };
+        let low = run(e.clone(), 40.0, 0.1, 1.0).1 / run(e, 2000.0, 0.1, 1.0).1;
+        assert!(low > 2.5, "bass vs mid ratio {low}");
+    }
+
+    #[test]
+    fn night_narrows_the_gap() {
+        let e = || Enhance { on: true, night: 1.0, ..Default::default() };
+        let gap = run(e(), 500.0, 0.8, 2.0).1 / run(e(), 500.0, 0.02, 2.0).1;
+        assert!(gap < 12.0, "40x input gap came out as {gap}x");
+    }
+
+    #[test]
+    fn leveler_brings_songs_together() {
+        let e = || Enhance { on: true, leveler: true, ..Default::default() };
+        let gap = run(e(), 500.0, 0.5, 12.0).1 / run(e(), 500.0, 0.1, 12.0).1;
+        assert!(gap < 1.8, "5x input gap came out as {gap}x");
     }
 }

@@ -12,7 +12,7 @@ import type { VideoInfo } from "./video";
 
 export type ViewId =
   | "nowplaying" | "library" | "queue" | "playlists" | "youtube" | "eq" | "timemachine" | "moodmap"
-  | "autodj" | "stems" | "soundstage" | "soundscapes" | "xray" | "metadata" | "settings" | "themes" | "autoplay" | "tools";
+  | "autodj" | "stems" | "soundstage" | "soundscapes" | "xray" | "metadata" | "settings" | "themes" | "autoplay" | "tools" | "home" | "lab" | "stats";
 
 export type VizId = "silk" | "balloon" | "gate" | "glow" | "albumart" | "animal" | "graffiti" | "ink" | "orbit" | "horizon" | "liquid";
 
@@ -62,6 +62,8 @@ export interface State {
   queue: QueueItem[];
   queueIndex: number;
   view: ViewId;
+  /** quick search or the shortcut sheet, drawn over everything */
+  quick: "search" | "keys" | null;
   themeId: string;
   dsp: DspParams;
   ltas: Ltas | null;
@@ -108,6 +110,8 @@ export interface State {
   soundscape: SoundscapeState;
   /** full-screen player (opened by clicking the album art) */
   fullPlayer: boolean;
+  /** lyrics (and the side panel) in the full-screen player and Cinema Mode */
+  fsLyrics: boolean;
   /** Theater Mode: the full-screen player with the window itself full screen */
   theater: boolean;
   /** show the song's music video instead of the visualizer / album art */
@@ -132,7 +136,8 @@ const initial: State = {
   tracks: [],
   queue: [],
   queueIndex: -1,
-  view: "nowplaying",
+  view: "home",
+  quick: null,
   themeId: "driftkord-black",
   dsp: defaultDsp(),
   ltas: null,
@@ -169,6 +174,7 @@ const initial: State = {
   update: null,
   scrobbleLog: [],
   fullPlayer: false,
+  fsLyrics: localStorage.getItem("dkFsLyrics") !== "0",
   theater: false,
   videoMode: false,
   cast: null,
@@ -233,4 +239,10 @@ export function livePosition(): number {
   // local playback runs at the chosen playback speed
   const s = state.ytActive ? 1 : Math.max(0.01, state.dsp.speed ?? 1);
   return live.position + ((performance.now() - live.positionAt) / 1000) * s;
+}
+
+/** Turn lyrics on or off in the full-screen player and Cinema Mode (remembered). */
+export function setFsLyrics(on: boolean) {
+  localStorage.setItem("dkFsLyrics", on ? "1" : "0");
+  setState({ fsLyrics: on });
 }

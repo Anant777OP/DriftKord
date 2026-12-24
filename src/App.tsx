@@ -26,9 +26,16 @@ import { applyCustomExtras, customAsTheme, CUSTOM_ID, setCustomBackground } from
 import { initMods } from "./mods";
 import { LyricsEmpty, LyricsStatusChip } from "./features/LyricsTools";
 import { getSyncedLyricsNow, initPlayer, next, playIndex, prev, seek, setLyricOffset, setVolume, toggleHud, togglePlay } from "./player";
-import { itemService, serviceById } from "./streaming";
-import { getState, live, livePosition, setState, useStore, ViewId } from "./store";
+import { itemService, qualityText, serviceById } from "./streaming";
+import { getState, live, livePosition, setFsLyrics, setState, useStore, ViewId } from "./store";
 import { SoundBar } from "./features/SoundBar";
+import { Boundary } from "./features/Boundary";
+import { Home } from "./features/Home";
+import { openQuick, Quick } from "./features/QuickSearch";
+import { SoundLab } from "./features/SoundLab";
+import { Stats } from "./features/Stats";
+import { addBookmark, clearLoop, initHistory, setLoopPoint, undoQueue } from "./history";
+import { initScenes } from "./scenes";
 import { LiquidCanvas } from "./liquid";
 import { ContextMenuHost } from "./controls";
 import { ActivityPill, initLite, initUpdates, LitePlayer, setLite, UpdateDialog } from "./features/AppExtras";
@@ -47,8 +54,31 @@ function useNavItems(): NavItem[] {
     .map((n) => (nav.labels[n.id]?.trim() ? { ...n, label: nav.labels[n.id].trim() } : n));
 }
 
+/** Format of the playing stream, for the LCD of the rack themes. */
+function StreamFormat() {
+  const svc = useStore((s) => itemService(s.queue[s.queueIndex]));
+  const q = useStore((s) => s.streams[svc]?.quality ?? null);
+  return <>{qualityText(svc, q) ?? serviceById(svc).name}</>;
+}
+
+let safe: boolean | null = null;
+/** True after two starts in a row that never finished: something added to the app (a mod) may be the cause. */
+function safeStart(): boolean {
+  if (safe !== null) return safe;
+  const failed = +(localStorage.getItem("dkBoot") ?? 0);
+  localStorage.setItem("dkBoot", String(failed + 1));
+  const ok = () => localStorage.removeItem("dkBoot");
+  setTimeout(ok, 8000);
+  // closing DriftKord soon after a good start isn't a failure
+  addEventListener("pagehide", () => { if (document.querySelector(".nav, .player-bar, main")) ok(); });
+  return (safe = failed >= 2);
+}
+
 function View({ id }: { id: ViewId }) {
   switch (id) {
+    case "home": return <Home />;
+    case "stats": return <Stats />;
+    case "lab": return <><SoundBar /><SoundLab /></>;
     case "library": return <Library />;
     case "autoplay": return <AutoPlay />;
     case "queue": return <Queue />;
@@ -73,9 +103,17 @@ function View({ id }: { id: ViewId }) {
 // ------------------------------------------------------------------ navigation variants
 /** Horizontal tab bar. When the tabs don't fit, the mouse wheel scrolls it sideways, arrow buttons
  *  appear at the ends, and the current page's tab is always scrolled into view. */
-function TabNav({ items, view, go, autohide }: { items: NavItem[]; view: ViewId; go: (id: ViewId) => void; autohide: boolean }) {
+function TabNav({ items, view, go, autohide, rack = false }: { items: NavItem[]; view: ViewId; go: (id: ViewId) => void; autohide: boolean; rack?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
+  const navRef = useRef<HTMLElement>(null);
+  // icon-only tabs (Cinema): the name of a hovered tab floats below it, so nothing in the row moves
+  const [tip, setTip] = useState<{ label: string; x: number } | null>(null);
+  const showTip = (e: React.MouseEvent<HTMLButtonElement>, label: string) => {
+    if (!autohide || !navRef.current) return;
+    const b = e.currentTarget.getBoundingClientRect(), n = navRef.current.getBoundingClientRect();
+    setTip({ label, x: b.left + b.width / 2 - n.left });
+  };
   const update = () => {
     const el = ref.current;
     if (!el) return;
@@ -106,15 +144,22 @@ function TabNav({ items, view, go, autohide }: { items: NavItem[]; view: ViewId;
   }, [view, items.length]);
   const by = (d: number) => { const el = ref.current; if (el) { el.scrollBy({ left: d * el.clientWidth * 0.7, behavior: "smooth" }); window.setTimeout(update, 400); } };
   return (
-    <nav className={`nav nav-tabs-wrap ${autohide ? "autohide" : ""} ${edges.left ? "more-left" : ""} ${edges.right ? "more-right" : ""}`} aria-label="Sections">
+    <nav ref={navRef} onMouseLeave={() => setTip(null)} className={`nav nav-tabs-wrap ${rack ? "nav-rack" : ""} ${autohide ? "autohide" : ""} ${edges.left ? "more-left" : ""} ${edges.right ? "more-right" : ""}`} aria-label="Sections">
       {edges.left && <button className="tabs-arrow left" onClick={() => by(-1)} aria-label="Scroll pages left"><Icon name="left" size={16} /></button>}
-      <div className="nav-tabs" ref={ref} onScroll={update}>
-        {items.map((n) => (
-          <button key={n.id} className={view === n.id ? "on" : ""} onClick={() => go(n.id)} title={n.label}>
+      <div className={rack ? "nav-rack-strip" : "nav-tabs"} ref={ref} onScroll={() => { update(); setTip(null); }}>
+        {autohide && <IconButton icon="search" title="Quick search (Ctrl+K)" onClick={() => openQuick("search")} size={16} />}
+        {items.map((n) => rack ? (
+          <button key={n.id} className={`rack-key ${view === n.id ? "on" : ""}`} onClick={() => go(n.id)}>
+            <span className="rack-led" /><span>{n.label}</span>
+          </button>
+        ) : (
+          <button key={n.id} className={view === n.id ? "on" : ""} onClick={() => { setTip(null); go(n.id); }} title={autohide ? undefined : n.label} aria-label={n.label}
+            onMouseEnter={(e) => (view === n.id ? setTip(null) : showTip(e, n.label))}>
             <Icon name={n.icon} size={16} /><span>{n.label}</span>
           </button>
         ))}
       </div>
+      {tip && <span key={tip.label} className="tab-tip" style={{ left: tip.x }}>{tip.label}</span>}
       {edges.right && <button className="tabs-arrow right" onClick={() => by(1)} aria-label="Scroll pages right"><Icon name="right" size={16} /></button>}
     </nav>
   );
@@ -125,9 +170,11 @@ function Nav() {
   const view = useStore((s) => s.view);
   const go = (id: ViewId) => setState({ view: id });
   const NAV = useNavItems();
+  const [closed, setClosed] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("dkNavClosed") ?? "[]"); } catch { return []; } });
   if (t.layout === "left-rail") {
     return (
       <nav className="nav nav-rail" aria-label="Sections">
+        <IconButton icon="search" title="Quick search (Ctrl+K)" onClick={() => openQuick("search")} size={20} />
         {NAV.map((n) => <IconButton key={n.id} icon={n.icon} title={n.label} active={view === n.id} onClick={() => go(n.id)} size={20} />)}
       </nav>
     );
@@ -136,23 +183,17 @@ function Nav() {
     return <TabNav items={NAV} view={view} go={go} autohide={t.layout === "cinema"} />;
   }
   if (t.layout === "hardware-rack") {
-    return (
-      <nav className="nav nav-rack" aria-label="Sections">
-        {NAV.map((n) => (
-          <button key={n.id} className={`rack-key ${view === n.id ? "on" : ""}`} onClick={() => go(n.id)}>
-            <span className="rack-led" /><span>{n.label}</span>
-          </button>
-        ))}
-      </nav>
-    );
+    return <TabNav items={NAV} view={view} go={go} autohide={false} rack />;
   }
   const groups = [...new Set(NAV.map((n) => n.group))];
+  const toggle = (g: string) => { const n = closed.includes(g) ? closed.filter((x) => x !== g) : [...closed, g]; setClosed(n); localStorage.setItem("dkNavClosed", JSON.stringify(n)); };
   return (
     <nav className="nav nav-side" aria-label="Sections">
+      <button className="nav-search" onClick={() => openQuick("search")} title="Quick search (Ctrl+K)"><Icon name="search" size={18} /><span>Search</span><kbd>Ctrl K</kbd></button>
       {groups.map((g) => (
-        <div key={g} className="nav-group">
-          <div className="nav-group-title">{g}</div>
-          {NAV.filter((n) => n.group === g).map((n) => (
+        <div key={g} className={`nav-group ${closed.includes(g) ? "closed" : ""}`}>
+          <button className="nav-group-title" aria-expanded={!closed.includes(g)} onClick={() => toggle(g)}><span>{g}</span><Icon name="down" size={12} /></button>
+          {NAV.filter((n) => n.group === g && (!closed.includes(g) || n.id === view)).map((n) => (
             <button key={n.id} className={view === n.id ? "on" : ""} onClick={() => go(n.id)}>
               <Icon name={n.icon} size={18} /><span>{n.label}</span>
             </button>
@@ -190,10 +231,13 @@ function useTransport() {
 
 function Progress({ orientation = "h", big }: { orientation?: "h" | "v"; big?: boolean }) {
   const t = useTransport();
+  const control = useTheme().control;
   const [drag, setDrag] = useState<number | null>(null);
   const v = drag ?? (t.duration ? t.position / t.duration : 0);
+  // a seek knob only belongs on the hardware rack; everywhere else it made the player bar very tall
+  const kind = control === "rotary" && !big ? "fader" : undefined;
   return (
-    <Slider role="progress" orientation={orientation} value={v} size={big ? 84 : undefined}
+    <Slider role="progress" kind={kind} orientation={orientation} value={v} size={big ? 84 : undefined}
       onChange={(x) => setDrag(x)} onCommit={(x) => { setDrag(null); if (t.duration) seek(x * t.duration); }}
       label={big ? "Position" : undefined} display={big ? `${fmtTime(v * t.duration)}` : undefined} />
   );
@@ -271,7 +315,9 @@ function VolumeNumber({ big }: { big?: boolean }) {
 
 function Volume({ orientation = "h", size, big }: { orientation?: "h" | "v"; size?: number; big?: boolean }) {
   const vol = useStore((s) => s.dsp.volume);
+  const control = useTheme().control;
   const icon = vol <= 0.001 ? "mute" : vol < 0.4 ? "volumeLow" : "volume";
+  if (control === "rotary" && !big && size == null) size = 32; // small volume knob in the player bar
   return (
     <div className={`vol-ctl ${orientation} ${big ? "big" : ""}`}>
       <IconButton icon={icon} title={vol <= 0.001 ? "Unmute (M)" : "Mute (M)"} onClick={toggleMute} size={orientation === "v" ? 18 : 17} className="vol-mute" />
@@ -323,6 +369,7 @@ function Transport() {
     <div className="transport-extras">
       <SleepCountdown />
       {t.item?.trackId && <IconButton icon="heart" title={fav ? "Remove from favourites" : "Add to favourites"} active={fav} className={fav ? "fav-on" : ""} onClick={() => toggleFavorite(t.item!.trackId!)} size={16} />}
+      {(theme.layout === "floating-dock" || theme.layout === "hardware-rack") && <IconButton icon="search" title="Quick search (Ctrl+K)" onClick={() => openQuick("search")} size={16} />}
       <IconButton icon="infinity" title={endless ? "Endless Auto-Play: on" : "Endless Auto-Play: off"} active={endless} onClick={() => setAutoPlay({ enabled: !endless })} size={16} />
       <IconButton icon="cinema" title="Cinema mode (C)" onClick={() => setState({ cinema: true })} size={16} />
       <IconButton icon="hud" title={hudOpen ? "Hide mini player" : "Mini player (Focus HUD)"} active={hudOpen} onClick={() => toggleHud()} size={16} />
@@ -365,7 +412,7 @@ function Transport() {
           <div className="rack-display">
             <CoverMini size={64} />
             <div className="rack-lcd" onClick={goNow}>
-              <div className="lcd-top"><span className="lcd-mode">{t.ytActive ? "STREAM" : t.st?.bitPerfect ? "BIT-PERFECT" : t.playing ? "PLAY" : "STOP"}</span><span>{t.st?.info ? `${t.st.info.codec} ${t.st.info.dsd ? "" : t.st.info.bits + "/"}${fmtRate(t.st.info.sampleRate)}` : ""}</span></div>
+              <div className="lcd-top"><span className="lcd-mode">{t.ytActive ? "STREAM" : t.st?.bitPerfect ? "BIT-PERFECT" : t.playing ? "PLAY" : "STOP"}</span><span>{t.ytActive ? <StreamFormat /> : t.st?.info ? `${t.st.info.codec} ${t.st.info.dsd ? "" : t.st.info.bits + "/"}${fmtRate(t.st.info.sampleRate)}` : ""}</span></div>
               <div className="lcd-time">{fmtTime(t.position)}</div>
               <div className="lcd-title"><span>{t.title ? `${t.artist} — ${t.title}` : "NO DISC"}</span></div>
             </div>
@@ -464,10 +511,20 @@ function Toast() {
 function Keyboard() {
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); openQuick(getState().quick === "search" ? null : "search"); return; }
+      if (getState().quick) return; // the search box has the keyboard
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if ((e.target as HTMLElement)?.getAttribute?.("role") === "slider") return; // the focused slider handles its own keys
-      if (e.code === "Space") { e.preventDefault(); togglePlay(); }
+      if (e.ctrlKey && e.key.toLowerCase() === "z") { e.preventDefault(); undoQueue(); }
+      else if (e.altKey && /^[1-9]$/.test(e.key)) { e.preventDefault(); const n = NAV[+e.key - 1]; if (n) setState({ view: n.id }); }
+      else if (e.ctrlKey || e.altKey ? false : e.key === "/") { e.preventDefault(); openQuick("search"); }
+      else if (e.key === "?" && !e.ctrlKey) openQuick("keys");
+      else if (e.key === "[" && !e.ctrlKey) setLoopPoint("a");
+      else if (e.key === "]" && !e.ctrlKey) setLoopPoint("b");
+      else if (e.key === "\\" && !e.ctrlKey) clearLoop();
+      else if (e.key.toLowerCase() === "b" && !e.ctrlKey) addBookmark();
+      else if (e.code === "Space") { e.preventDefault(); togglePlay(); }
       else if (e.key === "ArrowRight" && e.ctrlKey) next();
       else if (e.key === "ArrowLeft" && e.ctrlKey) prev();
       else if (e.key === "ArrowRight" && e.shiftKey) seek(livePosition() + 10);
@@ -584,6 +641,7 @@ function FullPlayer() {
   const open = useStore((s) => s.fullPlayer);
   const theater = useStore((s) => s.theater);
   const tab = useStore((s) => s.fullPlayerTab);
+  const fsLyrics = useStore((s) => s.fsLyrics);
   const t = useTransport();
   const videoMode = useStore((s) => s.videoMode);
   const [top, setTop] = useState(0);
@@ -606,7 +664,7 @@ function FullPlayer() {
       <div className="fp-bg" aria-hidden>
         {t.cover && <img src={t.cover} alt="" />}
       </div>
-      <div className={`fp-body ${videoMode ? "with-video" : ""}`}>
+      <div className={`fp-body ${videoMode ? "with-video" : ""} ${fsLyrics ? "" : "no-panel"}`}>
         <section className="fp-left">
           {videoMode ? (
             <div className="fp-video-wrap">
@@ -634,7 +692,7 @@ function FullPlayer() {
         </section>
         <section className="fp-right">
           <div className="fp-tabs">
-            <div className="fp-seg" role="tablist">
+            {fsLyrics && <div className="fp-seg" role="tablist">
               <button role="tab" aria-selected={tab === "queue"} className={tab === "queue" ? "on" : ""} onClick={() => setState({ fullPlayerTab: "queue" })}>
                 <Icon name="queue" size={14} /> Queue
               </button>
@@ -644,14 +702,17 @@ function FullPlayer() {
               <button role="tab" aria-selected={tab === "artist"} className={tab === "artist" ? "on" : ""} onClick={() => setState({ fullPlayerTab: "artist" })}>
                 <Icon name="disc" size={14} /> Artist
               </button>
-            </div>
+            </div>}
+            <button className={`fp-vid-toggle ${fsLyrics ? "on" : ""}`} onClick={() => setFsLyrics(!fsLyrics)} title={fsLyrics ? "Hide lyrics and the side panel" : "Show lyrics"}>
+              <Icon name="lyrics" size={14} /> {fsLyrics ? "Lyrics on" : "Lyrics off"}
+            </button>
             <button className={`fp-vid-toggle ${videoMode ? "on" : ""}`} onClick={() => setState({ videoMode: !videoMode })} title="Show the music video instead of the album art">
               <Icon name="cinema" size={14} /> {videoMode ? "Video" : "Art"}
             </button>
             <IconButton icon="theater" title={theater ? "Leave Theater Mode (T)" : "Theater Mode (T)"} active={theater} size={16} onClick={() => toggleTheater()} />
             <IconButton icon="close" title="Close (Esc)" size={16} onClick={close} className="fp-close" />
           </div>
-          <div className="fp-panel">{tab === "lyrics" ? <FullPlayerLyrics /> : tab === "artist" ? <div className="fp-artist-bio"><ArtistBioView compact /></div> : <FullPlayerQueue />}</div>
+          {fsLyrics && <div className="fp-panel">{tab === "lyrics" ? <FullPlayerLyrics /> : tab === "artist" ? <div className="fp-artist-bio"><ArtistBioView compact /></div> : <FullPlayerQueue />}</div>}
         </section>
       </div>
     </div>
@@ -731,7 +792,7 @@ export default function App() {
     return () => cancelAnimationFrame(raf);
   }, [themeId, custom, customBg]);
   useEffect(() => {
-    initPlayer().then(() => { initIntegrations(); initLyrics(); initMods(); initVideo(); });
+    initPlayer().then(() => { initIntegrations(); initLyrics(); if (safeStart()) setState({ toast: "DriftKord started without mods, because it didn't finish starting twice in a row" }); else initMods(); initVideo(); initScenes(); initHistory(); });
     initAdaptive();
     loadPrefs();
     initLite();
@@ -767,7 +828,8 @@ export default function App() {
       <div className="surface" aria-hidden />
       {theme.particles.startsWith("liquid") && <LiquidCanvas className="liquid-bg" cycle={theme.particles === "liquid-cycle"} brightness={1} fps={30} scale={0.45} />}
       {theme.layout === "cinema" && view !== "nowplaying" && (
-        <div className="cinema-bg"><Visualizer viz={viz} cover={cover} fps={30} /></div>
+        // the liquid look belongs to the Liquid themes: other themes' backgrounds use their own visualizer
+        <div className="cinema-bg"><Visualizer viz={viz === "liquid" && !theme.particles.startsWith("liquid") ? (theme.viz === "liquid" ? "silk" : theme.viz) : viz} cover={cover} fps={30} /></div>
       )}
       <Particles kind={theme.particles} />
       <TitleBar />
@@ -776,18 +838,19 @@ export default function App() {
         <main className="main has-aside" key={theme.layout} style={{ ["--aside-w" as string]: `${asideW}px` }}>
           <div className="main-col">
             {LARGE_TITLE_THEMES.has(theme.id) && view !== "youtube" && <PageTitle view={view} />}
-            <View id={view} />
+            <Boundary key={view}><View id={view} /></Boundary>
           </div>
           <SidePanel />
         </main>
       ) : (
         <main className="main" key={theme.layout}>
           {LARGE_TITLE_THEMES.has(theme.id) && view !== "nowplaying" && view !== "youtube" && <PageTitle view={view} />}
-          <View id={view} />
+          <Boundary key={view}><View id={view} /></Boundary>
         </main>
       )}
       <Transport />
       <CinemaMode />
+      <Quick />
       <FullPlayer />
       <Toast />
       <ContextMenuHost />

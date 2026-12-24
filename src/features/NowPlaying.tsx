@@ -7,12 +7,13 @@ import { useOwnLyrics } from "../lyrics";
 import { LyricsEmpty, LyricsStatusChip } from "./LyricsTools";
 import { live } from "../store";
 import { VideoBar, VideoSurface } from "./VideoSurface";
+import { WaveformPanel } from "./Waveform";
 import { ArtistPanel } from "./ArtistBio";
 import { shuffleAll } from "../autoplay";
-import { setState, toast, useStore, VizId } from "../store";
+import { setFsLyrics, setState, toast, useStore, VizId } from "../store";
 import { isSynced, parseLrc, Visualizer, VISUALIZERS, lyricAt } from "../visualizers";
 import { livePosition } from "../store";
-import { itemService, routedSvc, serviceById } from "../streaming";
+import { isHiResStream, itemService, qualityText, routedSvc, serviceById } from "../streaming";
 import { NpSection, usePrefs } from "../rules";
 
 export function SignalPath({ compact }: { compact?: boolean }) {
@@ -22,12 +23,21 @@ export function SignalPath({ compact }: { compact?: boolean }) {
   const ytRouted = useStore((s) => s.ytRouteEngine);
   const svc = useStore((s) => (s.ytActive ? itemService(s.queue[s.queueIndex]) : "youtube"));
   const routedNow = useStore((s) => routedSvc(s));
+  const q = useStore((s) => s.streams[svc]?.quality ?? null);
+  const quality = qualityText(svc, q);
+  const source = (
+    <span className="sp-node src" title={quality ? "Read from the stream itself" : "This page doesn't tell DriftKord which format it is playing"}>
+      {serviceById(svc).id === "web" && st?.info?.codec && routedNow ? st.info.codec : serviceById(svc).name} · {quality ?? "quality not reported"}
+    </span>
+  );
+  const grade = svc === "youtube" || (q?.codec && !q.lossless) ? <span className="sp-badge">Lossy</span> : q?.lossless ? <span className="sp-badge ok">{isHiResStream(q) ? "Hi-Res lossless" : "Lossless"}</span> : null;
   if (ytActive && (!ytRouted || !routedNow)) {
     const info = serviceById(svc);
     return (
       <div className={`signal-path ${compact ? "compact" : ""}`}>
-        <span className="sp-node">{info.name} stream</span><span className="sp-arrow">→</span>
-        <span className="sp-node">WebView2 · Windows mixer</span>
+        {source}<span className="sp-arrow">→</span>
+        <span className="sp-node" title="The service's own player plays through Windows, which converts everything to the rate set in Windows sound settings">Windows mixer</span>
+        {grade}
         <span className="sp-badge warn" title={info.drm ? "DRM-protected: plays through the service's own player; DriftKord's DSP can't be applied" : undefined}>{info.drm ? "DRM · DSP off" : "Not bit-perfect"}</span>
       </div>
     );
@@ -41,9 +51,10 @@ export function SignalPath({ compact }: { compact?: boolean }) {
       {st.signalPath.map((n, i) => (
         <span key={i} className="sp-seg">
           {i > 0 && <span className="sp-arrow">→</span>}
-          <span className={`sp-node ${i === 0 ? "src" : i === st.signalPath.length - 1 ? "out" : ""}`}>{n}</span>
+          {i === 0 && ytActive ? source : <span className={`sp-node ${i === 0 ? "src" : i === st.signalPath.length - 1 ? "out" : ""}`}>{n}</span>}
         </span>
       ))}
+      {ytActive && grade}
       {st.bitPerfect ? <span className="sp-badge ok">BIT-PERFECT</span> : <span className="sp-badge">Processed</span>}
       {recent && (
         <span className={`sp-badge ${lt!.gapless ? "ok" : ""}`}>
@@ -91,6 +102,7 @@ export function NowPlaying() {
   const item = queue[qi];
   const track = item?.trackId ? tracks.find((t) => t.id === item.trackId) : undefined;
   const sections: Record<NpSection, React.ReactNode> = {
+    wave: <WaveformPanel />,
     video: videoMode ? <VideoBar /> : null,
     viz: <VizPicker />,
     signal: <SignalPath />,
@@ -114,6 +126,7 @@ export function NowPlaying() {
               <div className="np-artist">{artist}{item?.album ? ` — ${item.album}` : ""}</div>
               <div className="np-tags">
                 {ytActive && <span className="chip yt">{serviceById(itemService(item)).name}</span>}
+                {ytActive && qualityText(itemService(item), yt?.quality) && <span className="chip">{qualityText(itemService(item), yt?.quality)}</span>}
                 {st?.info && !ytActive && <span className="chip">{st.info.codec}</span>}
                 {st?.info?.spatial && !ytActive && <span className="chip" title="Multichannel / Dolby Atmos rendered for your output (Settings → Playback engine)">{st.info.spatial}</span>}
                 {st?.info && !ytActive && st.info.bits > 0 && <span className="chip">{st.info.dsd ? "1-bit" : `${st.info.bits}-bit`}</span>}
@@ -291,6 +304,7 @@ export function CinemaMode() {
   const queue = useStore((s) => s.queue);
   const qi = useStore((s) => s.queueIndex);
   const videoMode = useStore((s) => s.videoMode);
+  const fsLyrics = useStore((s) => s.fsLyrics);
   useEffect(() => {
     if (!cinema) return;
     const k = (e: KeyboardEvent) => e.key === "Escape" && setState({ cinema: false });
@@ -306,7 +320,7 @@ export function CinemaMode() {
   }
   return (
     <div className="cinema" onDoubleClick={() => setState({ cinema: false })}>
-      <Visualizer viz={viz} cover={cover} lyrics={lyrics} duration={ytActive ? yt?.duration ?? 0 : st?.duration ?? 0} showLyrics bigLyrics lyricOffset={lyricOffset} />
+      <Visualizer viz={viz} cover={cover} lyrics={lyrics} duration={ytActive ? yt?.duration ?? 0 : st?.duration ?? 0} showLyrics={fsLyrics} bigLyrics lyricOffset={lyricOffset} />
       <div className="cinema-top">
         <div>
           <div className="cinema-title">{ytActive ? yt?.title : item?.title}</div>
@@ -314,10 +328,11 @@ export function CinemaMode() {
         </div>
         <div className="row">
           <VizPicker />
+          <IconButton icon="lyrics" title={fsLyrics ? "Hide lyrics" : "Show lyrics"} active={fsLyrics} onClick={() => setFsLyrics(!fsLyrics)} />
           <IconButton icon="close" title="Exit cinema (Esc)" onClick={() => setState({ cinema: false })} />
         </div>
       </div>
-      {!isSynced(lyrics) && (
+      {fsLyrics && !isSynced(lyrics) && (
         <div className="cinema-hint">
           {lyrics ? "These lyrics aren't timed." : "No lyrics for this track."}{" "}
           <button className="btn small primary" onClick={() => getSyncedLyricsNow()}>Get synced lyrics</button>
