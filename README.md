@@ -19,6 +19,10 @@
 </p>
 
 <p align="center">
+  <img src="docs/screenshots/liquid-violet.jpg" alt="DriftKord 2.0 Home page in the Liquid Violet theme" width="99%">
+</p>
+
+<p align="center">
   <img src="docs/screenshots/eq-autoeq.png" alt="EQ Studio with AutoEQ" width="49%">
   <img src="docs/screenshots/time-machine.png" alt="Sonic Time-Machine" width="49%">
 </p>
@@ -45,6 +49,26 @@ You need Windows 10 (version 1809 or later) or Windows 11, 64-bit. Windows 11 al
 - **It sounds exactly like the file.** WASAPI Exclusive and native ASIO switch your DAC to each track's own sample rate and bit depth. With DSP off, a **BIT-PERFECT** badge confirms that nothing touched the signal.
 - **Everything is in one player.** Your FLAC/DSD library, Dolby Atmos files, and YouTube Music, Spotify, Apple Music, TIDAL and Amazon Music all share one queue, one player bar, the same lyrics and the same visualizers.
 - **It looks the way you want.** 63 themes change the whole interface (layout, controls, window chrome, fonts and motion), not just the colours. A Vivaldi-style Custom theme lets you change every element yourself.
+
+---
+
+## Liquid themes
+
+Slow, silky liquid flows behind the whole app in six colours. In Now Playing it also works as a visualizer that moves with the bass, in any theme.
+
+<p align="center">
+  <img src="docs/screenshots/liquid-gold.jpg" alt="Liquid Gold: Now Playing with the liquid visualizer and waveform" width="49%">
+  <img src="docs/screenshots/liquid-emerald.jpg" alt="Liquid Emerald: album library" width="49%">
+</p>
+<p align="center">
+  <img src="docs/screenshots/liquid-crimson.jpg" alt="Liquid Crimson: Your listening statistics" width="49%">
+  <img src="docs/screenshots/liquid-silver.jpg" alt="Liquid Silver: Sound Lab" width="49%">
+</p>
+<p align="center">
+  <img src="docs/screenshots/liquid-spectrum.jpg" alt="Liquid Spectrum, which cycles through every colour, on the Themes page" width="49%">
+</p>
+
+<p align="center"><sub>Liquid Gold · Emerald · Crimson · Silver · Spectrum. Violet is at the top of this page. Screenshots show a demo library.</sub></p>
 
 ---
 
