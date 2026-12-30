@@ -6,6 +6,7 @@ import { Hud } from "./features/System";
 import { applyTheme, themeById } from "./themes";
 import { api } from "./api";
 import { setState } from "./store";
+import { knownViz } from "./visualizers";
 import { Boundary } from "./features/Boundary";
 import "./styles.css";
 import "./v2.css";
@@ -35,7 +36,7 @@ if (label === "hud") {
       try {
         const prefs = JSON.parse(p);
         const look: Record<string, unknown> = {};
-        for (const k of ["themeId", "visualizer", "adaptive"]) if (prefs[k] !== undefined) look[k] = prefs[k];
+        for (const k of ["themeId", "visualizer", "adaptive"]) if (prefs[k] !== undefined) look[k] = k === "visualizer" ? knownViz(prefs[k]) : prefs[k];
         setState(look);
         applyTheme(themeById(prefs.themeId));
       } catch { /* ignore */ }

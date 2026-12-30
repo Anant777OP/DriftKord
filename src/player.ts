@@ -12,7 +12,7 @@ import { api, on, QueueItem, Track, trackToItem, DspParams } from "./api";
 import { castSeek } from "./cast";
 import { snapshotQueue } from "./history";
 import { defaultAutoPlay, getState, live, setState, subscribe, toast, LyricLine } from "./store";
-import { isSynced, parseLrc } from "./visualizers";
+import { isSynced, knownViz, parseLrc } from "./visualizers";
 import { endShuffleSession, ensureUpcoming, loadAutoPlayState, loadResume, recordCompleted, recordSkip, runAutostart, saveResume, sleepTick } from "./autoplay";
 
 // ------------------------------------------------------------------ Harmonic helpers (Camelot wheel)
@@ -209,7 +209,7 @@ export async function playIndex(i: number, opts: { fadeInMs?: number; startAt?: 
   const s = getState();
   const item = s.queue[i];
   if (!item) return;
-  setState({ queueIndex: i, lyrics: null });
+  setState({ queueIndex: i }); // lyrics.ts clears and reloads the words when the song changes
   if (item.kind === "local" && item.path) {
     if (s.ytActive) {
       api.ytControl(opts.fadeInMs ? "fadeOut" : "pause", opts.fadeInMs, itemService(s.queue[s.queueIndex])).catch(() => {});
@@ -570,6 +570,7 @@ export async function initPlayer() {
     const prefs = await api.getSetting("prefs");
     if (prefs) {
       const p = JSON.parse(prefs);
+      if (p.visualizer) p.visualizer = knownViz(p.visualizer); // Silk, Orbit and Horizon were replaced
       const d = defaultAutoPlay();
       if (p.autoPlay) p.autoPlay = { ...d, ...p.autoPlay, filters: { ...d.filters, ...(p.autoPlay.filters ?? {}) } };
       setState(p);
@@ -649,7 +650,7 @@ export async function initPlayer() {
       if (idx >= 0) {
         const prev = s.queue[s.queueIndex];
         if ((ev.gapless || ev.crossfade) && prev?.trackId && prev !== s.queue[idx]) recordCompleted(prev.trackId);
-        setState({ queueIndex: idx, lyrics: null, lastTransition: { gapless: ev.gapless, crossfade: ev.crossfade, at: Date.now() } });
+        setState({ queueIndex: idx, lastTransition: { gapless: ev.gapless, crossfade: ev.crossfade, at: Date.now() } });
         onItemStarted(s.queue[idx]);
       }
       scheduledNext = -1;

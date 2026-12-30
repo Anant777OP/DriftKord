@@ -54,6 +54,7 @@ const P: Record<string, string> = {
   max: "M5 5h14v14H5z",
   cinema: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
   lyrics: "M4 6h16M4 11h10M4 16h13M18 14v6",
+  wave: "M3 10v4M7 6v12M11 9v6M15 4v16M19 8v8",
   disc: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4z",
   hud: "M3 7h18v10H3zM7 11h6M7 14h3",
   refresh: "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7",

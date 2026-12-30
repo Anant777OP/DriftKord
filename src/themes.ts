@@ -1,7 +1,8 @@
-// 50 full-UI morphing themes (10 categories × 5).
+// Full-UI morphing themes, grouped in categories.
 // A theme is not a palette: it selects the layout architecture, the control widget family,
 // the window chrome, the surface material, typography, icon weight, motion and ambient particles.
 import type { VizId } from "./store";
+import type { SceneId } from "./animeScenes";
 
 export type Layout = "bottom-bar" | "floating-dock" | "left-rail" | "hardware-rack" | "cinema";
 export type Control = "rotary" | "led" | "pixel" | "ink" | "glass" | "fader" | "bevel";
@@ -28,6 +29,8 @@ export interface Theme {
   surface: Surface;
   icon: IconStyle;
   particles: Particles;
+  /** painted backdrop behind every page (Anime themes) */
+  scene?: SceneId;
   motion: Motion;
   radius: number;
   borderW: number;
@@ -53,14 +56,14 @@ export const THEMES: Theme[] = [
       icon: "line", particles: "none", motion: "smooth", radius: 14, shadow: "none",
       fonts: { display: "Unbounded", body: "Inter", mono: "JetBrains Mono" },
       c: { bg: "#000000", bg2: "#070707", panel: "#0c0c0c", panel2: "rgba(255,255,255,.055)", text: "#f4f4f4", muted: "#8b8b8b", accent: "#ffffff", accent2: "#b9b9b9", border: "rgba(255,255,255,.11)", glow: "#ffffff" },
-      viz: "horizon", blurb: "The original. Pure black, hairline white, wide geometric type — nothing but your music.",
+      viz: "glow", blurb: "The original. Pure black, hairline white, wide geometric type — nothing but your music.",
     },
     {
       id: "driftkord-white", name: "DriftKord White", layout: "bottom-bar", control: "fader", chrome: "minimal", surface: "none",
       icon: "line", particles: "none", motion: "smooth", radius: 14, shadow: "none",
       fonts: { display: "Unbounded", body: "Inter", mono: "JetBrains Mono" },
       c: { bg: "#ffffff", bg2: "#f5f5f5", panel: "#fafafa", panel2: "rgba(0,0,0,.045)", text: "#0b0b0b", muted: "#707070", accent: "#0b0b0b", accent2: "#4d4d4d", border: "rgba(0,0,0,.11)", glow: "#000000" },
-      viz: "horizon", blurb: "The original, inverted. Paper white, ink black, the same quiet geometry.",
+      viz: "balloon", blurb: "The original, inverted. Paper white, ink black, the same quiet geometry.",
     },
   ]),
   // ------------------------------------------------------------------ Liquid (flowing silk background)
@@ -78,6 +81,58 @@ export const THEMES: Theme[] = [
     c: { bg: "#030303", bg2: "#070707", panel: "rgba(8,8,8,.42)", panel2: "rgba(255,255,255,.07)", text: "#f4f4f4", muted: "#9a9a9a", accent, accent2, border: "rgba(255,255,255,.10)", glow: accent },
     viz: "liquid", blurb,
   }))),
+  // ------------------------------------------------------------------ Anime (hand-drawn style scenes painted by animeScenes.ts)
+  ...cat("Anime", [
+    {
+      id: "endless-summer", name: "Endless Summer", layout: "floating-dock", control: "fader", chrome: "mica", surface: "none", scene: "summer",
+      icon: "line", particles: "none", motion: "smooth", radius: 18,
+      fonts: { display: "RocknRoll One", body: "M PLUS Rounded 1c", mono: "M PLUS 1 Code" },
+      c: { bg: "#eaf6ff", bg2: "#cfe8fb", panel: "rgba(255,255,255,.8)", panel2: "rgba(20,110,190,.08)", text: "#0f2a42", muted: "#456781", accent: "#0a66c2", accent2: "#ff5d6c", border: "rgba(16,90,160,.22)", glow: "#5ab8ff" },
+      viz: "animal", blurb: "A steep street, the sea at the bottom of it, and clouds as tall as mountains.",
+    },
+    {
+      id: "sky-mirror", name: "Sky Mirror", layout: "left-rail", control: "fader", chrome: "mica", surface: "none", scene: "mirror",
+      icon: "line", particles: "none", motion: "smooth", radius: 14,
+      fonts: { display: "Zen Antique Soft", body: "Zen Kaku Gothic New", mono: "M PLUS 1 Code" },
+      c: { bg: "#eaf3ff", bg2: "#cfe2fa", panel: "rgba(250,253,255,.8)", panel2: "rgba(40,90,200,.08)", text: "#14264f", muted: "#4a6190", accent: "#2455c4", accent2: "#e8a500", border: "rgba(36,85,196,.22)", glow: "#7fb4ff" },
+      viz: "ink", blurb: "A railway halt standing in an endless sheet of water, with the sky above and below.",
+    },
+    {
+      id: "sakura-canal", name: "Sakura Canal", layout: "bottom-bar", control: "fader", chrome: "paper", surface: "none", scene: "sakura",
+      icon: "hairline", particles: "petals", motion: "smooth", radius: 16,
+      fonts: { display: "Kiwi Maru", body: "Zen Maru Gothic", mono: "M PLUS 1 Code" },
+      c: { bg: "#fff4f7", bg2: "#fde3ec", panel: "rgba(255,251,252,.82)", panel2: "rgba(214,61,116,.07)", text: "#3a2030", muted: "#7f5a6b", accent: "#c92f68", accent2: "#5b74c4", border: "rgba(201,47,104,.2)", glow: "#ffb3c8" },
+      viz: "balloon", blurb: "A red bridge, still water and the week when everything is pink.",
+    },
+    {
+      id: "starfall-lake", name: "Starfall Lake", layout: "floating-dock", control: "fader", chrome: "mica", surface: "none", scene: "starfall",
+      icon: "line", particles: "none", motion: "smooth", radius: 18,
+      fonts: { display: "Kaisei Decol", body: "Zen Maru Gothic", mono: "M PLUS 1 Code" },
+      c: { bg: "#0b0c2a", bg2: "#1a1748", panel: "rgba(15,15,50,.7)", panel2: "rgba(255,190,230,.08)", text: "#f6f0ff", muted: "#b9b2dc", accent: "#ffa3d1", accent2: "#8fd6ff", border: "rgba(255,190,230,.2)", glow: "#ff9fd8" },
+      viz: "constellation", blurb: "Two friends, one cat, and the comet that only comes once.",
+    },
+    {
+      id: "rainy-crossing", name: "Rainy Crossing", layout: "left-rail", control: "fader", chrome: "minimal", surface: "none", scene: "crossing",
+      icon: "bold", particles: "rain", motion: "snappy", radius: 8, shadow: "none",
+      fonts: { display: "Dela Gothic One", body: "Zen Kaku Gothic New", mono: "M PLUS 1 Code" },
+      c: { bg: "#0b0920", bg2: "#17113a", panel: "rgba(13,10,36,.76)", panel2: "rgba(53,224,255,.08)", text: "#f2efff", muted: "#aba4d2", accent: "#35e0ff", accent2: "#ff4f9a", border: "rgba(120,110,220,.32)", glow: "#ff4f9a" },
+      viz: "gate", blurb: "Neon on wet asphalt, a clear umbrella, and one more song before the lights change.",
+    },
+    {
+      id: "lantern-night", name: "Lantern Night", layout: "bottom-bar", control: "fader", chrome: "minimal", surface: "none", scene: "festival",
+      icon: "duotone", particles: "none", motion: "smooth", radius: 14, shadow: "none",
+      fonts: { display: "Potta One", body: "Zen Maru Gothic", mono: "M PLUS 1 Code" },
+      c: { bg: "#0a0a22", bg2: "#1c1538", panel: "rgba(17,12,36,.74)", panel2: "rgba(255,176,77,.09)", text: "#fff3e2", muted: "#c5ab9c", accent: "#ffb04d", accent2: "#ff5a4a", border: "rgba(255,176,77,.24)", glow: "#ff8a3c" },
+      viz: "glow", blurb: "Fireworks over the river and paper lanterns drifting up into the dark.",
+    },
+    {
+      id: "manga-page", name: "Manga Page", layout: "bottom-bar", control: "fader", chrome: "brutal", surface: "none", scene: "manga",
+      icon: "bold", particles: "none", motion: "snappy", radius: 0, borderW: 3, shadow: "hard",
+      fonts: { display: "Dela Gothic One", body: "M PLUS 1p", mono: "M PLUS 1 Code" },
+      c: { bg: "#ffffff", bg2: "#f1f1f1", panel: "rgba(255,255,255,.95)", panel2: "rgba(0,0,0,.05)", text: "#0d0d0d", muted: "#5b5b5b", accent: "#d4002f", accent2: "#111111", border: "#111111", glow: "#d4002f" },
+      viz: "graffiti", blurb: "Ink, screentone and speed lines. Every song gets its own ドン!",
+    },
+  ]),
   // ------------------------------------------------------------------ 1. Gaming
   ...cat("Gaming", [
     {
@@ -130,14 +185,14 @@ export const THEMES: Theme[] = [
       icon: "hairline", particles: "rain", motion: "smooth", radius: 10,
       fonts: { display: "Cormorant Garamond", body: "Inter", mono: "IBM Plex Mono" },
       c: { bg: "#060a12", bg2: "#0d1626", panel: "rgba(14,22,38,.6)", panel2: "rgba(120,160,220,.06)", text: "#dbe6f5", muted: "#7387a6", accent: "#8fb8ff", accent2: "#c9a6ff", border: "rgba(143,184,255,.18)", glow: "#8fb8ff" },
-      viz: "silk", blurb: "Rain on glass at 2 a.m., hairline controls, cinema framing.",
+      viz: "glow", blurb: "Rain on glass at 2 a.m., hairline controls, cinema framing.",
     },
     {
       id: "nordic-frost", name: "Nordic Frost", layout: "floating-dock", control: "glass", chrome: "mica", surface: "mica",
       icon: "line", particles: "snow", motion: "smooth", radius: 18,
       fonts: { display: "Josefin Sans", body: "Nunito Sans", mono: "IBM Plex Mono" },
       c: { bg: "#e8f0f6", bg2: "#d4e2ee", panel: "rgba(255,255,255,.6)", panel2: "rgba(120,160,200,.1)", text: "#1d2b38", muted: "#6a7f92", accent: "#3a86c8", accent2: "#7fc6d8", border: "rgba(29,43,56,.12)", glow: "#7fc6d8" },
-      viz: "silk", blurb: "Frosted Mica panes and soft snowfall.",
+      viz: "animal", blurb: "Frosted Mica panes and soft snowfall.",
     },
     {
       id: "desert-dusk", name: "Desert Dusk", layout: "bottom-bar", control: "rotary", chrome: "minimal", surface: "noise",
@@ -168,7 +223,7 @@ export const THEMES: Theme[] = [
       icon: "bold", particles: "none", motion: "snappy", radius: 8, uppercase: true,
       fonts: { display: "Archivo Black", body: "IBM Plex Sans", mono: "IBM Plex Mono" },
       c: { bg: "#1b1c20", bg2: "#2b2d33", panel: "rgba(48,50,57,.94)", panel2: "rgba(255,106,0,.07)", text: "#eceef2", muted: "#9aa0ab", accent: "#ff6a00", accent2: "#c9ced8", border: "rgba(201,206,216,.22)", glow: "#ff6a00" },
-      viz: "silk", blurb: "WM-DD9 brushed alloy, orange accents, rotary dials.",
+      viz: "albumart", blurb: "WM-DD9 brushed alloy, orange accents, rotary dials.",
     },
     {
       id: "braun-dieter-rams", name: "Braun Dieter Rams", layout: "left-rail", control: "fader", chrome: "minimal", surface: "none",
@@ -227,7 +282,7 @@ export const THEMES: Theme[] = [
       icon: "line", particles: "stars", motion: "smooth", radius: 12,
       fonts: { display: "Syncopate", body: "Exo 2", mono: "Share Tech Mono" },
       c: { bg: "#05031a", bg2: "#140b3c", panel: "rgba(20,11,60,.55)", panel2: "rgba(140,110,255,.07)", text: "#ebe6ff", muted: "#8d84c4", accent: "#8c6bff", accent2: "#ff6bd1", border: "rgba(140,107,255,.3)", glow: "#8c6bff" },
-      viz: "silk", blurb: "Empty highway at night, starfield and tail-light reds.",
+      viz: "gate", blurb: "Empty highway at night, starfield and tail-light reds.",
     },
   ]),
   // ------------------------------------------------------------------ 5. Minimalist
@@ -303,7 +358,7 @@ export const THEMES: Theme[] = [
       icon: "hairline", particles: "snow", motion: "smooth", radius: 16,
       fonts: { display: "Exo 2", body: "Exo 2", mono: "Share Tech Mono" },
       c: { bg: "#e6f6fb", bg2: "#c8e8f2", panel: "rgba(255,255,255,.6)", panel2: "rgba(0,180,220,.07)", text: "#0e2c38", muted: "#5a8796", accent: "#00a8d6", accent2: "#7be0ff", border: "rgba(0,168,214,.25)", glow: "#7be0ff" },
-      viz: "silk", blurb: "Frozen pods, ice-blue glass, slow breath of frost.",
+      viz: "animal", blurb: "Frozen pods, ice-blue glass, slow breath of frost.",
     },
   ]),
   // ------------------------------------------------------------------ 7. Brutalist
@@ -358,14 +413,14 @@ export const THEMES: Theme[] = [
       icon: "hairline", particles: "none", motion: "smooth", radius: 16, shadow: "glow",
       fonts: { display: "Playfair Display", body: "Cormorant Garamond", mono: "IBM Plex Mono" },
       c: { bg: "#12041c", bg2: "#2a0b3c", panel: "rgba(42,11,60,.6)", panel2: "rgba(214,175,92,.08)", text: "#f5e8ff", muted: "#a98bbd", accent: "#d6af5c", accent2: "#b05cd6", border: "rgba(214,175,92,.35)", glow: "#d6af5c" },
-      viz: "silk", blurb: "Plush aubergine velvet, gilt trim.",
+      viz: "balloon", blurb: "Plush aubergine velvet, gilt trim.",
     },
     {
       id: "rose-gold-silk", name: "Rose Gold Silk", layout: "floating-dock", control: "glass", chrome: "minimal", surface: "silk",
       icon: "line", particles: "none", motion: "smooth", radius: 22,
       fonts: { display: "DM Serif Display", body: "Poppins", mono: "IBM Plex Mono" },
       c: { bg: "#f6e4df", bg2: "#ecd0c8", panel: "rgba(255,245,242,.72)", panel2: "rgba(196,120,100,.08)", text: "#3a2420", muted: "#9a7068", accent: "#c4786a", accent2: "#e7b5a3", border: "rgba(196,120,106,.3)", glow: "#e7b5a3" },
-      viz: "silk", blurb: "Flowing satin sheen in rose gold.",
+      viz: "balloon", blurb: "Flowing satin sheen in rose gold.",
     },
     {
       id: "champagne-lounge", name: "Champagne Lounge", layout: "bottom-bar", control: "rotary", chrome: "minimal", surface: "noise",
@@ -403,7 +458,7 @@ export const THEMES: Theme[] = [
       icon: "line", particles: "snow", motion: "smooth", radius: 18,
       fonts: { display: "Quicksand", body: "Quicksand", mono: "IBM Plex Mono" },
       c: { bg: "#020a14", bg2: "#06203a", panel: "rgba(6,32,58,.55)", panel2: "rgba(80,255,180,.07)", text: "#e2fff4", muted: "#7fa9a8", accent: "#4dffb0", accent2: "#a07bff", border: "rgba(77,255,176,.3)", glow: "#4dffb0" },
-      viz: "silk", blurb: "Aurora ribbons over a snowy arctic night.",
+      viz: "glow", blurb: "Aurora ribbons over a snowy arctic night.",
     },
     {
       id: "summer-solstice", name: "Summer Solstice", layout: "floating-dock", control: "fader", chrome: "minimal", surface: "none",
@@ -472,14 +527,14 @@ export const THEMES: Theme[] = [
       icon: "line", particles: "none", motion: "smooth", radius: 16, shadow: "none",
       fonts: { display: "Roboto Flex", body: "Roboto Flex", mono: "Roboto Mono" },
       c: { bg: "#141218", bg2: "#141218", panel: "#1d1b20", panel2: "#2b2930", text: "#e6e0e9", muted: "#cac4d0", accent: "#d0bcff", accent2: "#ccc2dc", border: "#49454f", glow: "#d0bcff" },
-      viz: "silk", blurb: "Material 3 tonal surfaces, pill indicators, a squircle play button and soft dynamic colour.",
+      viz: "balloon", blurb: "Material 3 tonal surfaces, pill indicators, a squircle play button and soft dynamic colour.",
     },
     {
       id: "one-ui", name: "One UI", layout: "bottom-bar", control: "glass", chrome: "minimal", surface: "none",
       icon: "line", particles: "none", motion: "smooth", radius: 26, shadow: "none",
       fonts: { display: "Inter Tight", body: "Inter", mono: "Roboto Mono" },
       c: { bg: "#f3f3f3", bg2: "#f3f3f3", panel: "#fcfcfc", panel2: "rgba(0,0,0,.05)", text: "#0a0a0a", muted: "#787878", accent: "#3e91ff", accent2: "#0072de", border: "rgba(0,0,0,.06)", glow: "#3e91ff" },
-      viz: "horizon", blurb: "Big airy headers, content within thumb's reach and generously rounded white cards.",
+      viz: "balloon", blurb: "Big airy headers, content within thumb's reach and generously rounded white cards.",
     },
     {
       id: "ios", name: "iOS", layout: "floating-dock", control: "glass", chrome: "minimal", surface: "none",
@@ -718,6 +773,7 @@ export function applyTheme(base: Theme) {
     `layout-${t.layout}`, `control-${t.control}`, `chrome-${t.chrome}`, `surface-${t.surface}`,
     `icon-${t.icon}`, `motion-${t.motion}`, `shadow-${t.shadow}`, t.uppercase ? "upper" : "", `theme-${t.id}`,
     override ? "adaptive-on" : "",
+    t.scene ? "anime" : "",
     flipped ? `tone-flipped tone-${flipped}` : "",
     root.classList.contains("hud-window") ? "hud-window" : "",
   ].join(" ");

@@ -1323,6 +1323,15 @@ h2, h3 { font-family: var(--font-display); margin: 0; font-weight: 700; }
 
 /* the Now Playing title sits on the (always dark) visualizer stage: keep it light in light themes too */
 :root[data-tone="light"] .np-stage .np-title, :root[data-tone="light"] .np-stage .np-artist { color: #fff; text-shadow: 0 2px 12px rgba(0,0,0,.65); }
+/* …except while Balloon, Graffiti or Ink are on a light stage */
+.np-title, .np-artist, .cinema-hint { transition: color .8s ease, text-shadow .8s ease; }
+:root .np-stage .visualizer[data-tone="light"] ~ .np-overlay :is(.np-title, .np-artist) { color: #17181c; text-shadow: 0 0 14px rgba(255,255,255,.85), 0 0 3px rgba(255,255,255,.6); }
+.cinema .visualizer[data-tone="light"] ~ .cinema-hint { color: #17181ccc; }
+.cinema .visualizer[data-tone="light"] ~ .cinema-top { background: linear-gradient(rgba(255,255,255,.6), transparent); }
+.cinema .visualizer[data-tone="light"] ~ .cinema-top :is(.cinema-title, .cinema-artist) { color: #17181c; }
+.visualizer[data-tone="light"] ~ .np-overlay :is(.np-tags .chip, .np-tools .btn, .np-tools .icon-btn),
+.visualizer[data-tone="light"] ~ .cinema-top :is(.viz-picker button:not(.on), .icon-btn) { color: #17181c; background: rgba(255,255,255,.62); border-color: rgba(0,0,0,.22); }
+.visualizer[data-tone="light"] ~ .cinema-top .viz-picker button.on { background: #17181c; color: #fff; border-color: #17181c; }
 
 /* ================================================================ Platform-faithful phone themes
    Built from each platform's public design values (sizes, radii, colour tokens, component anatomy). */

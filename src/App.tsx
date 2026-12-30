@@ -37,6 +37,7 @@ import { Stats } from "./features/Stats";
 import { addBookmark, clearLoop, initHistory, setLoopPoint, undoQueue } from "./history";
 import { initScenes } from "./scenes";
 import { LiquidCanvas } from "./liquid";
+import { AnimeBackdrop } from "./anime";
 import { ContextMenuHost } from "./controls";
 import { ActivityPill, initLite, initUpdates, LitePlayer, setLite, UpdateDialog } from "./features/AppExtras";
 import { applyTheme, registerCustomTheme, themeById } from "./themes";
@@ -802,6 +803,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", key);
   }, []);
   const lite = useStore((s) => s.lite);
+  const cinemaOn = useStore((s) => s.cinema);
   const navMode = usePrefs((p) => p.layout.nav);
   const aside = usePrefs((p) => p.layout.aside);
   const asideW = usePrefs((p) => p.layout.asideWidth);
@@ -827,9 +829,10 @@ export default function App() {
     <div className={`app ${idle ? "idle" : ""} view-${view} nav-${navMode} ${compact ? "compact-rows" : ""}`}>
       <div className="surface" aria-hidden />
       {theme.particles.startsWith("liquid") && <LiquidCanvas className="liquid-bg" cycle={theme.particles === "liquid-cycle"} brightness={1} fps={30} scale={0.45} />}
+      {theme.scene && <AnimeBackdrop scene={theme.scene} hidden={cinemaOn} />}
       {theme.layout === "cinema" && view !== "nowplaying" && (
         // the liquid look belongs to the Liquid themes: other themes' backgrounds use their own visualizer
-        <div className="cinema-bg"><Visualizer viz={viz === "liquid" && !theme.particles.startsWith("liquid") ? (theme.viz === "liquid" ? "silk" : theme.viz) : viz} cover={cover} fps={30} /></div>
+        <div className="cinema-bg"><Visualizer viz={viz === "liquid" && !theme.particles.startsWith("liquid") ? (theme.viz === "liquid" ? "glow" : theme.viz) : viz} cover={cover} fps={30} ambient /></div>
       )}
       <Particles kind={theme.particles} />
       <TitleBar />

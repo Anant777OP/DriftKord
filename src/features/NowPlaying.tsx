@@ -14,7 +14,7 @@ import { setFsLyrics, setState, toast, useStore, VizId } from "../store";
 import { isSynced, parseLrc, Visualizer, VISUALIZERS, lyricAt } from "../visualizers";
 import { livePosition } from "../store";
 import { isHiResStream, itemService, qualityText, routedSvc, serviceById } from "../streaming";
-import { NpSection, usePrefs } from "../rules";
+import { NpSection, setLayout, usePrefs } from "../rules";
 
 export function SignalPath({ compact }: { compact?: boolean }) {
   const st = useStore((s) => s.status);
@@ -114,7 +114,7 @@ export function NowPlaying() {
   const duration = ytActive ? yt?.duration ?? 0 : st?.duration ?? 0;
 
   return (
-    <div className={`nowplaying ${videoMode ? "video-mode" : ""}`}>
+    <div className={`nowplaying ${videoMode ? "video-mode" : ""} ${hidden.includes("wave") ? "no-wave" : ""}`}>
       <div className={videoMode ? "np-video" : "np-stage"}>
         {videoMode ? <VideoSurface kind="nowplaying" className="np-video-stage" /> : <Visualizer viz={viz} cover={cover} lyrics={lyrics} duration={duration} showLyrics={showLyrics} lyricOffset={lyricOffset} />}
         <div className="np-overlay">
@@ -144,6 +144,8 @@ export function NowPlaying() {
               </button>
             )}
             <IconButton icon="lyrics" title={showLyrics ? "Hide lyrics" : "Show lyrics"} active={showLyrics} onClick={() => setShowLyrics(!showLyrics)} />
+            <IconButton icon="wave" title={hidden.includes("wave") ? "Show the waveform, loop and bookmarks" : "Hide the waveform, loop and bookmarks (bigger picture)"} active={!hidden.includes("wave")}
+              onClick={() => setLayout({ npHidden: hidden.includes("wave") ? hidden.filter((x) => x !== "wave") : [...hidden, "wave"] })} />
             <IconButton icon="themes" title={`Adaptive colours: ${adaptive === "off" ? "off" : adaptive === "accent" ? "accents" : "full"} (click to change)`} active={adaptive !== "off"}
               onClick={() => setState({ adaptive: adaptive === "off" ? "accent" : adaptive === "accent" ? "full" : "off" })} />
             <IconButton icon="cinema" title="Lyric-Reactive Cinema Mode" onClick={() => setState({ cinema: true })} />

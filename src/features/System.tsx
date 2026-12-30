@@ -1,4 +1,5 @@
 // Streaming panel (YouTube Music, Spotify, Apple Music, TIDAL, Amazon Music), Metadata editor, Settings (output / ASIO / shell / focus), Theme gallery, Focus HUD.
+import { SceneThumb } from "../anime";
 import { open } from "@tauri-apps/plugin-dialog";
 import { CastPanel, EnginePanel, PlaybackPanel } from "./Engine";
 import { LayoutPanel } from "./LayoutPanel";
@@ -619,6 +620,7 @@ export function Themes() {
           <button key={t.id} className={`theme-card ${t.id === themeId ? "on" : ""}`} onClick={() => pick(t.id)}
             style={{ background: `linear-gradient(135deg, ${t.c.bg}, ${t.c.bg2})`, color: t.c.text, borderRadius: Math.min(t.radius, 18), borderColor: t.c.border, fontFamily: `"${t.fonts.body}", sans-serif` }}>
             <div className="tc-preview">
+              {t.scene && <SceneThumb scene={t.scene} />}
               <div className={`tc-layout tc-${t.layout}`} style={{ borderColor: t.c.accent }}>
                 <span style={{ background: t.c.accent }} /><span style={{ background: t.c.accent2 }} /><span style={{ background: t.c.panel }} />
               </div>

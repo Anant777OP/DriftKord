@@ -14,7 +14,7 @@ export type ViewId =
   | "nowplaying" | "library" | "queue" | "playlists" | "youtube" | "eq" | "timemachine" | "moodmap"
   | "autodj" | "stems" | "soundstage" | "soundscapes" | "xray" | "metadata" | "settings" | "themes" | "autoplay" | "tools" | "home" | "lab" | "stats";
 
-export type VizId = "silk" | "balloon" | "gate" | "glow" | "albumart" | "animal" | "graffiti" | "ink" | "orbit" | "horizon" | "liquid";
+export type VizId = "random" | "gate" | "balloon" | "glow" | "animal" | "albumart" | "graffiti" | "ink" | "constellation" | "liquid";
 
 export interface LyricLine { time: number; text: string }
 
@@ -150,7 +150,7 @@ const initial: State = {
   scan: null,
   analysis: null,
   toast: null,
-  visualizer: "silk",
+  visualizer: "glow",
   autoDj: { enabled: false, crossfade: 6, harmonic: true, beatmatch: true, gapless: true },
   shuffle: false,
   repeat: "off",

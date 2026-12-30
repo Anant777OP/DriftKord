@@ -7,7 +7,7 @@
 <p align="center">
   <b>A bit-perfect, deeply customisable music player for Windows 11.</b><br>
   Local hi-res files, Dolby Atmos, DSD and your streaming services in one place, with a studio-grade EQ,
-  synced lyrics, music videos and 63 complete themes.
+  synced lyrics, music videos and 70 complete themes.
 </p>
 
 <p align="center">
@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/liquid-violet.jpg" alt="DriftKord 2.0 Home page in the Liquid Violet theme" width="99%">
+  <img src="docs/screenshots/liquid-violet.jpg" alt="DriftKord Home page in the Liquid Violet theme" width="99%">
 </p>
 
 <p align="center">
@@ -48,7 +48,27 @@ You need Windows 10 (version 1809 or later) or Windows 11, 64-bit. Windows 11 al
 
 - **It sounds exactly like the file.** WASAPI Exclusive and native ASIO switch your DAC to each track's own sample rate and bit depth. With DSP off, a **BIT-PERFECT** badge confirms that nothing touched the signal.
 - **Everything is in one player.** Your FLAC/DSD library, Dolby Atmos files, and YouTube Music, Spotify, Apple Music, TIDAL and Amazon Music all share one queue, one player bar, the same lyrics and the same visualizers.
-- **It looks the way you want.** 63 themes change the whole interface (layout, controls, window chrome, fonts and motion), not just the colours. A Vivaldi-style Custom theme lets you change every element yourself.
+- **It looks the way you want.** 70 themes change the whole interface (layout, controls, window chrome, fonts and motion), not just the colours. A Vivaldi-style Custom theme lets you change every element yourself.
+
+---
+
+## Anime themes
+
+Seven original scenes, painted by the app itself when you pick the theme. Each has its own fonts, play button, seek bar and cards: a cloud and a sun, a blossom and a petal, a glowing lantern, an ink burst.
+
+<p align="center">
+  <img src="docs/screenshots/anime-sakura-canal.jpg" alt="Sakura Canal: a red bridge under cherry trees" width="49%">
+  <img src="docs/screenshots/anime-endless-summer.jpg" alt="Endless Summer: a steep street down to the sea" width="49%">
+</p>
+<p align="center">
+  <img src="docs/screenshots/anime-starfall-lake.jpg" alt="Starfall Lake: a comet over still water" width="49%">
+  <img src="docs/screenshots/anime-sky-mirror.jpg" alt="Sky Mirror: a railway halt standing in shallow water" width="49%">
+</p>
+<p align="center">
+  <img src="docs/screenshots/anime-rainy-crossing.jpg" alt="Rainy Crossing: neon signs on a wet street" width="32%">
+  <img src="docs/screenshots/anime-lantern-night.jpg" alt="Lantern Night: fireworks and floating lanterns" width="32%">
+  <img src="docs/screenshots/anime-manga-page.jpg" alt="Manga Page: black and white panels with a splash of red" width="32%">
+</p>
 
 ---
 
@@ -73,6 +93,11 @@ Slow, silky liquid flows behind the whole app in six colours. In Now Playing it 
 ---
 
 ## Features
+
+### New in 2.1
+- **New visualizers:** Gate, Balloon, Glow, Animal, Albums, Graffiti and Ink are redrawn from scratch at your screen's full resolution. **Constellation** draws a star figure worked out from each song, and **Random** switches between them for every song and as it plays.
+- **Seven Anime themes:** Endless Summer, Sky Mirror, Sakura Canal, Starfall Lake, Rainy Crossing, Lantern Night and Manga Page. The scenes are original and painted by the app itself, and each theme has its own play button, seek bar, cards and fonts.
+- **Bigger picture:** hide the waveform strip on Now Playing with one click, and the visualizer or music video takes its place.
 
 ### New in 2.0
 - **Home:** pick up where you left off, one-tap mixes, recent albums and your last 7 days.
@@ -145,12 +170,12 @@ Slow, silky liquid flows behind the whole app in six colours. In Now Playing it 
 - **Custom columns** (including clickable star ratings) and **conditional colour-coding** of rows by rating, format, play count or any rule.
 
 ### Look and feel
-- **63 themes in 13 families:** DriftKord (the default, Black and White), Liquid (a flowing silk background in six colours), Gaming, Zen & Nature, Audiophile Hi-Fi, Synthwave, Minimalist, Cosmic & Sci-Fi, Brutalist, Luxury, Seasonal, Retro OS and Mobile OS.
+- **70 themes in 14 families:** DriftKord (the default, Black and White), Liquid (a flowing silk background in six colours), Anime (seven painted scenes, each with its own controls), Gaming, Zen & Nature, Audiophile Hi-Fi, Synthwave, Minimalist, Cosmic & Sci-Fi, Brutalist, Luxury, Seasonal, Retro OS and Mobile OS.
 - **Dark or light version of any theme** (Appearance on the Themes page), remembered per theme.
 - **Custom theme:** a Vivaldi-style editor covering layout, navigation, controls, every colour, fonts, density, backgrounds and lyrics, with undo and redo.
 - **Mods:** your own `.css` files, `.js` scripts (opt-in) and shareable theme presets.
 - **Adaptive colours** taken from the album art.
-- **11 visualizers** (including **Liquid**, which flows with the bass), a Focus HUD overlay for gaming, and automatic **ducking** for games and calls.
+- **9 visualizers** (Gate, Balloon, Glow, Animal, Albums, Graffiti, Ink, Constellation and **Liquid**, plus Random), a Focus HUD overlay for gaming, and automatic **ducking** for games and calls.
 - **Modular layout:** the sidebar can be full, icons-only or hidden. Add a resizable right-hand panel (queue, lyrics, artist or now playing), reorder or hide the Now Playing sections, and use the compact mini player and full-screen **Theater Mode** (press T).
 
 ### Lite Mode and updates
@@ -210,7 +235,7 @@ DriftKord/
 - **FFmpeg** is optional. It's only needed for TrueHD, DTS, WavPack, Opus and TTA, for example via `winget install ffmpeg`. DriftKord finds it automatically.
 - **Route through DriftKord** works for YouTube Music and Vivaldi Radio. Radio stations whose servers don't allow their stream to be processed play directly, without EQ.
 - **Lite Mode** can't reliably go below about 50 MB, because the Windows WebView2 runtime needs part of that memory.
-- **Updates** come from this repository's GitHub releases. Each release needs a higher version tag (e.g. `v2.0.0`) and a `DriftKord-Setup.exe` asset.
+- **Updates** come from this repository's GitHub releases. Each release needs a higher version tag (e.g. `v2.1.0`) and a `DriftKord-Setup.exe` asset.
 - **YouTube** ad blocking depends on YouTube's site, which changes often. Check YouTube's terms for your region.
 
 ## Privacy
